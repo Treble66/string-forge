@@ -1,0 +1,941 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Build A Township Tale spawn-string weapons visually: pick parts, fill slots, choose materials, see it in 3D and copy the string.">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,-apple-system,"Segoe UI",sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
+<title>String Forge</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus+SC&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a smith's bench - parts list left, the weapon on the anvil (3D) centre, the selected piece right, the finished string along the bottom. */
+:root {
+  --bg: #e9e6df;        /* limestone bench */
+  --panel: #f6f4ef;
+  --ink: #23211d;
+  --muted: #6c675d;
+  --line: #d3cdc0;
+  --accent: #a8742a;    /* brass */
+  --accent-ink: #ffffff;
+  --stage: #2a2c31;     /* the 3D stage stays dark in both themes */
+  --stage-ink: #d8d4ca;
+  --slot: #e3a948;
+  --danger: #a33b2b;
+  --ok: #3f7a4a;
+  --display: "Marcellus SC", "Palatino Linotype", Georgia, serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1c1f; --panel: #232428; --ink: #e8e4da; --muted: #9b968b; --line: #36373c;
+    --accent: #d39b45; --accent-ink: #1b1c1f; --stage: #121316; --stage-ink: #cfcabd; --slot: #f0b552;
+    --danger: #e07a68; --ok: #79b884; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1b1c1f; --panel: #232428; --ink: #e8e4da; --muted: #9b968b; --line: #36373c;
+  --accent: #d39b45; --accent-ink: #1b1c1f; --stage: #121316; --stage-ink: #cfcabd; --slot: #f0b552;
+  --danger: #e07a68; --ok: #79b884; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px; }
+.app {
+  display: grid; gap: 12px; min-height: 100%;
+  grid-template-columns: minmax(250px, 300px) minmax(0, 1fr) minmax(260px, 320px);
+  grid-template-rows: auto minmax(420px, 1fr) auto;
+  grid-template-areas: "head head head" "tree stage side" "out out out";
+  padding-block: 12px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+header { grid-area: head; display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+header h1 { font-family: var(--display); font-weight: 400; font-size: 26px; margin: 0; letter-spacing: .02em; }
+header p { margin: 0; color: var(--muted); max-width: 62ch; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.panel h2 { font-family: var(--display); font-weight: 400; font-size: 17px; margin: 0; letter-spacing: .03em; }
+.label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+#tree { grid-area: tree; overflow: auto; }
+#side { grid-area: side; overflow: auto; }
+#stageWrap { grid-area: stage; position: relative; background: var(--stage); border-radius: 10px; overflow: hidden; min-height: 420px; }
+#stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.stagebar { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
+.stagebar > * { pointer-events: auto; }
+.stagehint { position: absolute; left: 12px; bottom: 10px; color: var(--stage-ink); opacity: .75; font-size: 12px; pointer-events: none; }
+.slotlabel { position: absolute; pointer-events: none; background: var(--stage); color: var(--stage-ink); border: 1px solid var(--slot); border-radius: 6px; padding: 3px 8px; font-size: 12px; white-space: nowrap; transform: translate(12px, -50%); z-index: 2; }
+.pick[draggable="true"] { cursor: grab; }
+.row.droptarget, .pick.droptarget { outline: 2px dashed var(--ok); outline-offset: -2px; }
+#stageWrap.dragging { box-shadow: inset 0 0 0 2px var(--ok); }
+.chip { background: color-mix(in srgb, var(--stage) 70%, #ffffff 12%); color: var(--stage-ink); border: 1px solid color-mix(in srgb, var(--stage-ink) 25%, transparent); border-radius: 999px; padding: 5px 11px; font-size: 12px; cursor: pointer; font-family: var(--body); }
+.chip:hover { border-color: var(--slot); }
+#out { grid-area: out; }
+button, select, input[type=search], input[type=text], textarea {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px;
+}
+button { cursor: pointer; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button.ghost { background: transparent; }
+button.danger { color: var(--danger); background: transparent; }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, .row:focus-visible, .pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: .5; cursor: default; }
+.rowlist { display: flex; flex-direction: column; gap: 2px; }
+.row { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px; cursor: pointer; min-width: 0; }
+.row:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.row.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.row .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.row .slotnm { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.row.empty .nm { color: var(--muted); font-style: italic; }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); }
+.picks { display: flex; flex-direction: column; gap: 2px; max-height: 360px; overflow: auto; }
+.pick { display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.pick:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.pick small { color: var(--muted); }
+.pick { align-items: center; }
+.pick .pname { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pick .pname span { overflow: hidden; text-overflow: ellipsis; }
+.thumb { width: 44px; height: 44px; flex: none; border-radius: 6px; background: var(--stage); object-fit: contain; }
+.thumb[src=""], .thumb:not([src]) { background: var(--stage) linear-gradient(110deg, transparent 30%, color-mix(in srgb, var(--stage-ink) 12%, transparent) 50%, transparent 70%); }
+.grouphead { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 8px 8px 2px; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.check { display: flex; gap: 8px; align-items: center; }
+.outrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+#string { width: 100%; min-height: 64px; font-family: var(--mono); font-size: 12px; resize: vertical; word-break: break-all; }
+.outbtns { display: flex; flex-direction: column; gap: 6px; }
+.status { font-size: 12px; color: var(--muted); min-height: 1.2em; }
+.status.err { color: var(--danger); }
+.status.ok { color: var(--ok); }
+.saved { display: flex; flex-direction: column; gap: 4px; }
+.saved .row { justify-content: space-between; }
+.note { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tabs button { padding: 5px 10px; font-size: 12px; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.mono { font-family: var(--mono); font-size: 12px; }
+@media (max-width: 980px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 56vh auto auto auto; grid-template-areas: "head" "stage" "side" "tree" "out"; }
+  #stageWrap { min-height: 320px; }
+  .outrow { grid-template-columns: minmax(0, 1fr); }
+  .outbtns { flex-direction: row; flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <header>
+    <h1>String Forge</h1>
+    <p>Build a weapon from A Township Tale's parts, see it in 3D, and copy the spawn string.</p>
+  </header>
+
+  <section class="panel" id="tree" aria-label="Weapon parts">
+    <h2>Weapon</h2>
+    <div class="field">
+      <label class="label" for="rootSel">Start from</label>
+      <select id="rootSel"></select>
+    </div>
+    <div class="label">Parts and slots</div>
+    <div class="rowlist" id="treeList"></div>
+    <div class="label" style="margin-top:6px">Rules</div>
+    <label class="check"><input type="checkbox" id="ignoreFitCb"> Ignore slot compatibility</label>
+    <label class="check"><input type="checkbox" id="anyMatCb"> Allow any material on any part</label>
+    <div class="note" id="rulesNote" hidden>The game may refuse or misplace combinations it doesn't normally allow.</div>
+    <div class="label" style="margin-top:6px">Saved designs</div>
+    <div class="inline">
+      <input type="text" id="saveName" placeholder="Name this design" style="flex:1;min-width:0">
+      <button id="saveBtn">Save</button>
+    </div>
+    <div class="saved" id="savedList"></div>
+    <div class="status" id="saveStatus"></div>
+  </section>
+
+  <section id="stageWrap" aria-label="3D preview">
+    <canvas id="stage"></canvas>
+    <div class="stagebar">
+      <button class="chip" id="fitBtn">Fit view</button>
+      <button class="chip" id="slotsBtn" aria-pressed="true">Show empty slots</button>
+      <button class="chip" id="spinBtn" aria-pressed="false">Turntable</button>
+    </div>
+    <div class="slotlabel" id="slotLabel" hidden></div>
+    <div class="stagehint" id="hint">Drag to turn · scroll or pinch to zoom · click a part or a gold slot · drag parts from the list onto a slot</div>
+  </section>
+
+  <section class="panel" id="side" aria-label="Selected part"></section>
+
+  <section class="panel" id="out" aria-label="Spawn string">
+    <h2>Spawn string</h2>
+    <div class="outrow">
+      <textarea id="string" spellcheck="false" aria-label="Spawn string"></textarea>
+      <div class="outbtns">
+        <button class="primary" id="copyBtn">Copy string</button>
+        <button id="loadBtn">Load pasted string</button>
+      </div>
+    </div>
+    <div class="status" id="outStatus"></div>
+    <div class="note">Paste the string after your server's spawn command. To edit an existing string, paste it into the box above and press <b>Load pasted string</b>.</div>
+  </section>
+  <footer class="note" style="grid-column:1/-1">Fan-made tool, not affiliated with Alta. Part models and names come from A Township Tale; the save-string format is as documented by <a href="https://github.com/mdingena/att-string-transcoder" target="_blank" rel="noopener">att-string-transcoder</a> (MIT). Designs you save are stored in this browser.</footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script type="module">
+import { encode, decode, materialComponent, rigidbodyComponent, readMaterial, readRigidbody, COMPONENT, MATERIALS } from './attstring.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pretty = n => n.replace(/_\(\d+\)$/, '').replace(/_/g, ' ');
+const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// ---------------------------------------------------------------- materials (colours are approximate, for the preview)
+const MAT = {
+  metal: { Iron: '#8b8f95', Copper: '#c47343', Tin: '#b9b8ad', Silver: '#d8dbe0', Gold: '#e2b444', Aluminium: '#c6cbd2', Brass: '#c9a24a',
+           Mythril: '#62b3cf', OrchiAlloy: '#8f63b8', RedIronAlloy: '#9c3d2d', WhiteGoldAlloy: '#e9e1c8', CarsiAlloy: '#7c4b3a',
+           DarkSteelAlloy: '#3b3e45', EvinonSteelAlloy: '#5d8aa6', TrainingMetalCold: '#5aa2e3', TrainingMetalHot: '#e2683c' },
+  wood: { Oak: '#9a7449', Ash: '#c3a479', Birch: '#d9caa8', Redwood: '#8d4b33', Walnut: '#5f412a', RedwoodGoteraCoreMaterial: '#a5533a' },
+  leather: { DaisLeather: '#6d4b33', DaisRedLeather: '#7b2f29', UnknownLeather: '#5b4636', WyrmFaceLeather: '#4c5b3b' },
+  fabric: { Rope: '#b39c6f', Straw: '#d5c07a', Canvas: '#cbc1a8' },
+};
+const MAT_KIND = {}; for (const [k, m] of Object.entries(MAT)) for (const n of Object.keys(m)) MAT_KIND[n] = k;
+const MAT_LABEL = { metal: 'Metals', wood: 'Woods', leather: 'Leathers', fabric: 'Rope & cloth' };
+const matName = h => Object.keys(MATERIALS).find(k => MATERIALS[k] === h);
+
+// ---------------------------------------------------------------- data
+let CAT, BLOB, HASH2NAME = {};
+const state = { root: null, sel: null, selSlot: null, kinematic: false, showAll: false, anyMat: false, filter: '' };
+let uid = 0;
+const newNode = part => ({ id: ++uid, part, material: null, children: {}, extra: [], extraEntities: [] });
+
+function slotBase(name) { return norm(name.replace(/^(Slot|Insert)_/, '').replace(/_\(\d+\)$/, '')).replace(/(craft|deco)$/, ''); }
+function compatible(slotName, part) {
+  const ins = CAT.parts[part].inserts;
+  if (!ins.length) return null;
+  const sb = slotBase(slotName);
+  if (sb === 'multi') return ins[0];
+  return ins.find(i => slotBase(i.name) === sb) || null;
+}
+function category(n) {
+  const l = n.toLowerCase();
+  if (l.includes('ingot') || l.includes('wyrm') || l.includes('dais') || l.includes('gotera') || l.includes('turabada') || l.includes('debug')) return 'Other';
+  if (l.includes('handle') || l.startsWith('rod_') || l.includes('stick') || l.includes('club')) return 'Handles & rods';
+  if (l.includes('guard') || l.includes('pole_hugger')) return 'Guards';
+  if (l.includes('pommel')) return 'Pommels';
+  if (l.includes('blade') || l.includes('sword')) return 'Blades';
+  if (l.includes('edge')) return 'Edges';
+  if (l.includes('head') || l.includes('spike') || l.includes('wedge') || l.includes('hammer')) return 'Heads & spikes';
+  if (l.includes('shield')) return 'Shields';
+  if (l.includes('craft_piece') || l.includes('plate') || l.includes('bits')) return 'Craft pieces';
+  if (l.includes('bow') || l.includes('arrow') || l.includes('feather') || l.includes('fletching') || l.includes('quiver') || l.includes('sling')) return 'Bows & arrows';
+  if (l.includes('bag') || l.includes('pouch') || l.includes('attachment')) return 'Bags';
+  return 'Other';
+}
+const CATS = ['Handles & rods', 'Blades', 'Guards', 'Pommels', 'Edges', 'Heads & spikes', 'Shields', 'Craft pieces', 'Bows & arrows', 'Bags', 'Other'];
+
+// ---------------------------------------------------------------- 3D
+const canvas = $('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.outputEncoding = THREE.sRGBEncoding;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 50);
+camera.position.set(0.9, 0.5, 1.4);
+const controls = new THREE.OrbitControls(camera, canvas);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xdfe6f0, 0x3a3226, 0.75));
+const key = new THREE.DirectionalLight(0xfff2dd, 1.15); key.position.set(2, 3, 2); scene.add(key);
+const rim = new THREE.DirectionalLight(0x9fb8ff, 0.45); rim.position.set(-2, 1, -2.5); scene.add(rim);
+const grid = new THREE.GridHelper(2, 20, 0x555a63, 0x3b3f46); grid.material.transparent = true; grid.material.opacity = 0.35; scene.add(grid);
+let built = new THREE.Group(); scene.add(built);
+const geoCache = {};
+let showSlots = true, spin = false;
+
+function partGeometry(name) {
+  if (geoCache[name]) return geoCache[name];
+  const e = CAT.parts[name].mesh;
+  let g;
+  if (!e) {
+    g = new THREE.BoxGeometry(0.05, 0.05, 0.05);
+    g.userData.groups = null;
+  } else {
+    let o = e.off;
+    const q = new Int16Array(BLOB, o, e.verts * 3); o += e.verts * 6;
+    const n = new Int8Array(BLOB, o, e.verts * 3); o += e.verts * 3; o += (4 - (o % 4)) % 4;
+    const gr = new Uint16Array(BLOB, o, e.verts); o += e.verts * 2; o += (4 - (o % 4)) % 4;
+    const idx = e.big ? new Uint32Array(BLOB, o, e.tris * 3) : new Uint16Array(BLOB, o, e.tris * 3);
+    const pos = new Float32Array(e.verts * 3), nrm = new Float32Array(e.verts * 3);
+    for (let i = 0; i < e.verts; i++) for (let k = 0; k < 3; k++) {
+      pos[i * 3 + k] = (q[i * 3 + k] + 32768) / 65535 * e.span[k] + e.lo[k];
+      nrm[i * 3 + k] = n[i * 3 + k] / 127;
+    }
+    g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.userData.groups = gr;
+  }
+  geoCache[name] = g;
+  return g;
+}
+
+function colouredMesh(node, selected) {
+  const g = partGeometry(node.part).clone();
+  const gr = geoCache[node.part].userData.groups;
+  const nv = g.attributes.position.count;
+  const col = new Float32Array(nv * 3);
+  const chosen = node.material ? matName(node.material) : null;
+  const ck = chosen ? MAT_KIND[chosen] : null;
+  const tint = chosen ? new THREE.Color(MAT[ck][chosen]) : null;
+  let metalShare = 0;
+  const partKinds = CAT.parts[node.part].kinds || [];
+  for (let i = 0; i < nv; i++) {
+    let c;
+    const grp = gr ? CAT.groups[gr[i]] : null;
+    if (tint && (!grp || grp.kind === ck || !partKinds.includes(ck))) c = tint;
+    else if (grp) c = new THREE.Color().setRGB(grp.color[0], grp.color[1], grp.color[2]);
+    else c = new THREE.Color(0x9a958a);
+    if (grp && grp.kind === 'metal') metalShare++;
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const metal = metalShare > nv / 2;
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: metal ? 0.55 : 0.05, roughness: metal ? 0.42 : 0.8,
+    emissive: selected ? new THREE.Color(0x553300) : new THREE.Color(0x000000) });
+  const mesh = new THREE.Mesh(g, m);
+  mesh.userData.nodeId = node.id;
+  return mesh;
+}
+
+const M4 = a => new THREE.Matrix4().fromArray(a);
+const slotGeo = new THREE.SphereGeometry(0.012, 16, 12);
+const MK = {
+  idle: new THREE.MeshBasicMaterial({ color: 0xe3a948, depthTest: false, transparent: true, opacity: 0.95 }),
+  hover: new THREE.MeshBasicMaterial({ color: 0xffd27a, depthTest: false }),
+  sel: new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }),
+  fits: new THREE.MeshBasicMaterial({ color: 0x5fd07a, depthTest: false }),
+  target: new THREE.MeshBasicMaterial({ color: 0xb8ffc8, depthTest: false }),
+  nofit: new THREE.MeshBasicMaterial({ color: 0x6b6f78, depthTest: false, transparent: true, opacity: 0.6 }),
+};
+let slotMarkers = [], hoverSlot = null, dragPart = null, dropTarget = null;
+const sameSlot = (a, b) => a && b && a.node === b.node && a.key === b.key;
+function accepts(m, part) { return state.showAll || !!compatible(m.slotName, part); }
+function paintMarkers() {
+  for (const m of slotMarkers) {
+    const id = { node: m.node, key: m.key };
+    let mat = MK.idle;
+    if (dragPart) mat = sameSlot(id, dropTarget) ? MK.target : accepts(m, dragPart) ? MK.fits : MK.nofit;
+    else if (sameSlot(id, state.selSlot)) mat = MK.sel;
+    else if (sameSlot(id, hoverSlot)) mat = MK.hover;
+    m.mesh.material = mat;
+    m.big = sameSlot(id, dropTarget) || sameSlot(id, hoverSlot) || sameSlot(id, state.selSlot);
+  }
+}
+
+function rebuild3D() {
+  scene.remove(built);
+  built.traverse(o => { if (o.isMesh && o.geometry !== slotGeo) o.geometry.dispose(); });
+  built = new THREE.Group();
+  slotMarkers = [];
+  if (state.root) place(state.root, new THREE.Matrix4());
+  scene.add(built);
+  paintMarkers();
+}
+function place(node, world) {
+  const mesh = colouredMesh(node, state.sel === node.id);
+  mesh.matrixAutoUpdate = false; mesh.matrix.copy(world);
+  built.add(mesh);
+  const info = CAT.parts[node.part];
+  for (const s of info.slots) {
+    const sw = world.clone().multiply(M4(s.m));
+    const child = node.children[s.key];
+    if (child) {
+      const ins = compatible(s.name, child.part) || CAT.parts[child.part].inserts[0];
+      const cw = ins ? sw.clone().multiply(M4(ins.m).invert()) : sw;
+      place(child, cw);
+    } else if (showSlots || dragPart) {
+      const dot = new THREE.Mesh(slotGeo, MK.idle);
+      dot.renderOrder = 10;
+      dot.position.setFromMatrixPosition(sw);
+      dot.userData.slot = { node: node.id, key: s.key };
+      built.add(dot);
+      slotMarkers.push({ mesh: dot, node: node.id, key: s.key, slotName: s.name, part: node.part });
+    }
+  }
+}
+function fit() {
+  const box = new THREE.Box3();
+  built.updateMatrixWorld(true);
+  built.traverse(o => { if (o.isMesh && !o.userData.slot) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3()), r = Math.max(0.08, box.getSize(new THREE.Vector3()).length() / 2);
+  controls.target.copy(c);
+  const dir = new THREE.Vector3(0.55, 0.3, 0.8).normalize();
+  camera.position.copy(c).addScaledVector(dir, r / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05);
+  camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
+  grid.position.y = box.min.y - 0.002;
+  grid.scale.setScalar(Math.max(0.5, r * 2));
+}
+// ---- part pictures for the lists: drawn once each in a small off-screen view, a few per frame
+const thumbCanvas = document.createElement('canvas'); thumbCanvas.width = thumbCanvas.height = 112;
+let thumbR = null;
+const thumbScene = new THREE.Scene();
+thumbScene.add(new THREE.HemisphereLight(0xdfe6f0, 0x3a3226, 0.8));
+{ const k = new THREE.DirectionalLight(0xfff2dd, 1.2); k.position.set(2, 3, 2); thumbScene.add(k); const r2 = new THREE.DirectionalLight(0x9fb8ff, 0.5); r2.position.set(-2, 1, -2.5); thumbScene.add(r2); }
+const thumbCam = new THREE.PerspectiveCamera(30, 1, 0.001, 100);
+const thumbCache = {}, thumbWaiting = {}, thumbQueue = [];
+function thumbImg(name) {
+  const img = document.createElement('img'); img.className = 'thumb'; img.alt = ''; img.decoding = 'async';
+  if (thumbCache[name]) img.src = thumbCache[name];
+  else { (thumbWaiting[name] ||= []).push(img); if (!thumbQueue.includes(name)) thumbQueue.push(name); }
+  return img;
+}
+function drawThumb(name) {
+  if (!thumbR) { thumbR = new THREE.WebGLRenderer({ canvas: thumbCanvas, antialias: true, alpha: true, preserveDrawingBuffer: true }); thumbR.outputEncoding = THREE.sRGBEncoding; thumbR.setClearColor(0x000000, 0); }
+  const mesh = colouredMesh({ id: -1, part: name, material: null }, false);
+  mesh.geometry.computeBoundingBox();
+  const box = mesh.geometry.boundingBox, size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  // lay long parts diagonally so they fill the square
+  const g = new THREE.Group(); g.add(mesh); mesh.position.copy(c).negate();
+  const long = Math.max(size.x, size.y, size.z);
+  if (size.y === long) g.rotation.z = -Math.PI / 4; else if (size.x === long) g.rotation.z = Math.PI / 4;
+  thumbScene.add(g);
+  const r = Math.max(0.01, size.length() / 2);
+  thumbCam.position.set(0.25, 0.2, 1).normalize().multiplyScalar(r / Math.tan(THREE.MathUtils.degToRad(15)) * 0.92);
+  thumbCam.lookAt(0, 0, 0); thumbCam.near = r / 50; thumbCam.far = r * 50; thumbCam.updateProjectionMatrix();
+  thumbR.render(thumbScene, thumbCam);
+  thumbScene.remove(g); mesh.geometry.dispose(); mesh.material.dispose();
+  return thumbCanvas.toDataURL('image/png');
+}
+function thumbTick() {
+  for (let n = 0; n < 4 && thumbQueue.length; n++) {
+    const name = thumbQueue.shift();
+    try { thumbCache[name] = drawThumb(name); } catch { thumbCache[name] = ''; }
+    for (const img of thumbWaiting[name] || []) if (thumbCache[name]) img.src = thumbCache[name];
+    delete thumbWaiting[name];
+  }
+}
+
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) {
+    renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();
+  }
+}
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function loop() {
+  resize();
+  if (spin && !reduceMotion) { built.rotation.y += 0.006; built.updateMatrixWorld(true); }
+  thumbTick();
+  controls.update();
+  const px = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, canvas.clientHeight);
+  const tmp = new THREE.Vector3();
+  for (const m of slotMarkers) {
+    m.mesh.getWorldPosition(tmp);
+    const r = (m.big ? 9 : 6) * px * camera.position.distanceTo(tmp);
+    m.mesh.scale.setScalar(r / 0.012);
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+// picking
+const ray = new THREE.Raycaster(); let downAt = null;
+canvas.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+// nearest slot marker to a point on screen (slots are small, so pick by distance rather than exact hits)
+function nearestSlot(clientX, clientY, maxPx, filter = () => true) {
+  const r = canvas.getBoundingClientRect();
+  built.updateMatrixWorld(true);
+  let best = null, bestD = maxPx;
+  const v = new THREE.Vector3();
+  for (const m of slotMarkers) {
+    if (!filter(m)) continue;
+    m.mesh.getWorldPosition(v).project(camera);
+    if (v.z > 1) continue;
+    const d = Math.hypot(r.left + (v.x + 1) / 2 * r.width - clientX, r.top + (1 - v.y) / 2 * r.height - clientY);
+    if (d < bestD) { bestD = d; best = m; }
+  }
+  return best;
+}
+const slotLabel = $('slotLabel');
+function showLabel(m, clientX, clientY, extra = '') {
+  if (!m) { slotLabel.hidden = true; return; }
+  const r = canvas.getBoundingClientRect();
+  slotLabel.textContent = pretty(m.slotName.replace(/^Slot_/, '')) + ' on ' + pretty(m.part) + extra;
+  slotLabel.style.left = (clientX - r.left) + 'px'; slotLabel.style.top = (clientY - r.top) + 'px';
+  slotLabel.hidden = false;
+}
+canvas.addEventListener('pointerup', e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+  const near = nearestSlot(e.clientX, e.clientY, e.pointerType === 'touch' ? 28 : 18);
+  if (near) { selectSlot(near.node, near.key); return; }
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  built.updateMatrixWorld(true);
+  const hit = ray.intersectObjects(built.children, false).find(h => !h.object.userData.slot);
+  if (hit) selectNode(hit.object.userData.nodeId);
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.buttons) return;
+  const near = nearestSlot(e.clientX, e.clientY, 18);
+  const id = near ? { node: near.node, key: near.key } : null;
+  if (!sameSlot(id, hoverSlot)) { hoverSlot = id; paintMarkers(); }
+  canvas.style.cursor = near ? 'pointer' : '';
+  showLabel(near, e.clientX, e.clientY);
+});
+canvas.addEventListener('pointerleave', () => { hoverSlot = null; paintMarkers(); showLabel(null); canvas.style.cursor = ''; });
+// drag and drop from the part lists onto the model
+const stageWrap = $('stageWrap');
+canvas.addEventListener('dragover', e => {
+  if (!dragPart) return;
+  e.preventDefault();
+  const near = nearestSlot(e.clientX, e.clientY, 48, m => accepts(m, dragPart));
+  const id = near ? { node: near.node, key: near.key } : null;
+  if (!sameSlot(id, dropTarget)) { dropTarget = id; paintMarkers(); }
+  e.dataTransfer.dropEffect = near ? 'copy' : 'none';
+  showLabel(near, e.clientX, e.clientY, near ? '  ← drop ' + pretty(dragPart) : '');
+});
+canvas.addEventListener('dragleave', () => { dropTarget = null; paintMarkers(); showLabel(null); });
+canvas.addEventListener('drop', e => {
+  e.preventDefault();
+  const t = dropTarget, part = dragPart;
+  endDrag();
+  if (t && part) fillSlot(t.node, t.key, part);
+});
+
+// ---------------------------------------------------------------- tree helpers
+function findNode(id, n = state.root, parent = null, slotKey = null) {
+  if (!n) return null;
+  if (n.id === id) return { node: n, parent, slotKey };
+  for (const [k, c] of Object.entries(n.children)) { const r = findNode(id, c, n, k); if (r) return r; }
+  return null;
+}
+function selectNode(id) { state.sel = id; state.selSlot = null; render(); }
+function fillSlot(nodeId, key, name) {
+  const f = findNode(nodeId); if (!f) return;
+  const nn = newNode(name);
+  const old = f.node.children[key];
+  if (old && old.part === name) { nn.material = old.material; nn.children = old.children; }
+  else if (old) nn.material = old.material;
+  f.node.children[key] = nn;
+  state.selSlot = null; state.sel = nn.id; render();
+}
+function startDrag(e, name) {
+  dragPart = name; dropTarget = null;
+  try { e.dataTransfer.setData('text/plain', name); e.dataTransfer.effectAllowed = 'copy'; } catch {}
+  stageWrap.classList.add('dragging');
+  if (!showSlots) rebuild3D(); else paintMarkers();
+  markTreeDrops();
+}
+function endDrag() {
+  const hadHidden = !showSlots;
+  dragPart = null; dropTarget = null;
+  stageWrap.classList.remove('dragging'); showLabel(null);
+  document.querySelectorAll('.droptarget').forEach(el => el.classList.remove('droptarget'));
+  if (hadHidden) rebuild3D(); else paintMarkers();
+}
+document.addEventListener('dragend', () => { if (dragPart) endDrag(); });
+function draggablePart(el, name) {
+  el.draggable = true;
+  el.addEventListener('dragstart', e => startDrag(e, name));
+}
+// empty-slot rows in the tree accept drops too
+function markTreeDrops() {
+  document.querySelectorAll('#treeList .row.empty').forEach(r => {
+    const ok = dragPart && (state.showAll || compatible(r.dataset.slotName, dragPart));
+    r.style.opacity = dragPart && !ok ? '0.45' : '';
+  });
+}
+function selectSlot(nodeId, key) { state.sel = null; state.selSlot = { node: nodeId, key }; state.filter = ''; render(); }
+
+// ---------------------------------------------------------------- UI: tree
+function renderTree() {
+  const list = $('treeList');
+  list.textContent = '';
+  if (!state.root) return;
+  const add = (node, depth, slotName) => {
+    const r = document.createElement('div');
+    r.className = 'row' + (state.sel === node.id ? ' sel' : '');
+    r.style.paddingLeft = (6 + depth * 14) + 'px';
+    r.tabIndex = 0;
+    const dot = document.createElement('span'); dot.className = 'dot';
+    const mn = node.material ? matName(node.material) : null;
+    dot.style.background = mn ? MAT[MAT_KIND[mn]][mn] : 'transparent';
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = pretty(node.part);
+    r.append(dot, nm);
+    if (slotName) { const s = document.createElement('span'); s.className = 'slotnm'; s.textContent = '· ' + pretty(slotName.replace(/^Slot_/, '')); r.append(s); }
+    r.onclick = () => selectNode(node.id);
+    r.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectNode(node.id); } };
+    list.append(r);
+    for (const s of CAT.parts[node.part].slots) {
+      const c = node.children[s.key];
+      if (c) add(c, depth + 1, s.name);
+      else {
+        const er = document.createElement('div');
+        const isSel = state.selSlot && state.selSlot.node === node.id && state.selSlot.key === s.key;
+        er.className = 'row empty' + (isSel ? ' sel' : '');
+        er.style.paddingLeft = (6 + (depth + 1) * 14) + 'px';
+        er.tabIndex = 0;
+        const d = document.createElement('span'); d.className = 'dot'; d.style.background = 'var(--slot)';
+        const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = 'Empty: ' + pretty(s.name.replace(/^Slot_/, ''));
+        er.append(d, nm);
+        er.dataset.slotName = s.name;
+        er.ondragover = e => { if (dragPart && (state.showAll || compatible(s.name, dragPart))) { e.preventDefault(); er.classList.add('droptarget'); } };
+        er.ondragleave = () => er.classList.remove('droptarget');
+        er.ondrop = e => { e.preventDefault(); const part = dragPart; endDrag(); if (part) fillSlot(node.id, s.key, part); };
+        er.onclick = () => selectSlot(node.id, s.key);
+        er.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectSlot(node.id, s.key); } };
+        list.append(er);
+      }
+    }
+  };
+  add(state.root, 0, null);
+}
+
+// ---------------------------------------------------------------- UI: side panel
+function materialSelect(node) {
+  const sel = document.createElement('select'); sel.id = 'matSel';
+  const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Game default'; sel.append(o0);
+  const kinds = CAT.parts[node.part].kinds || [];
+  for (const [k, list] of Object.entries(MAT)) {
+    if (!state.anyMat && kinds.length && !kinds.includes(k) && !(node.material && MAT_KIND[matName(node.material)] === k)) continue;
+    const og = document.createElement('optgroup'); og.label = MAT_LABEL[k] + (kinds.includes(k) ? '' : ' (not normally on this part)');
+    for (const n of Object.keys(list)) {
+      const o = document.createElement('option'); o.value = MATERIALS[n]; o.textContent = pretty(n.replace(/Alloy$/, ' alloy').replace(/([a-z])([A-Z])/g, '$1 $2')); og.append(o);
+    }
+    sel.append(og);
+  }
+  sel.value = node.material ? String(node.material) : '';
+  sel.onchange = () => { node.material = sel.value ? Number(sel.value) : null; render(); };
+  return sel;
+}
+
+function renderSide() {
+  const side = $('side');
+  side.textContent = '';
+  if (state.selSlot) return renderPicker(side);
+  const f = state.sel && findNode(state.sel);
+  if (!f) {
+    side.innerHTML = '<h2>How it works</h2><p class="note">Pick a starting part on the left, usually a handle. Every gold dot is an empty slot: click one, in the list or on the model, to choose what goes there. Click a part to change its material or remove it. The string at the bottom updates as you build.</p>';
+    return;
+  }
+  const n = f.node, info = CAT.parts[n.part];
+  const h = document.createElement('h2'); h.textContent = pretty(n.part); side.append(h);
+  const meta = document.createElement('div'); meta.className = 'note mono';
+  meta.textContent = `prefab ${info.hash}` + (f.slotKey ? ` · in ${pretty(f.slotKey.replace(/_\d+$/, '').replace(/^Slot_/, ''))}` : ' · base part');
+  side.append(meta);
+  if (info.savables.includes('PhysicalMaterialPart') || state.anyMat) {
+    const fl = document.createElement('div'); fl.className = 'field';
+    const l = document.createElement('label'); l.className = 'label'; l.htmlFor = 'matSel'; l.textContent = 'Material';
+    fl.append(l, materialSelect(n)); side.append(fl);
+    if (!info.savables.includes('PhysicalMaterialPart')) { const w = document.createElement('p'); w.className = 'note'; w.textContent = 'This part normally has no material setting; the game may ignore it.'; side.append(w); }
+  } else {
+    const p = document.createElement('p'); p.className = 'note'; p.textContent = 'This part’s material can’t normally be set by string. Tick "Allow any material on any part" to set one anyway.'; side.append(p);
+  }
+  if (!f.parent && info.savables.includes('NetworkRigidbody')) {
+    const c = document.createElement('label'); c.className = 'check';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'kinCb'; cb.checked = state.kinematic;
+    cb.onchange = () => { state.kinematic = cb.checked; render(); };
+    c.append(cb, document.createTextNode('Spawn frozen in place (kinematic)'));
+    side.append(c);
+  }
+  if (n.extra.length || n.extraEntities.length) {
+    const p = document.createElement('p'); p.className = 'note';
+    p.textContent = `Also carries ${n.extra.length + n.extraEntities.length} setting(s) from a loaded string, kept as they were.`;
+    side.append(p);
+  }
+  const slots = info.slots;
+  if (slots.length) {
+    const l = document.createElement('div'); l.className = 'label'; l.textContent = 'Slots'; side.append(l);
+    const rl = document.createElement('div'); rl.className = 'rowlist';
+    for (const s of slots) {
+      const r = document.createElement('div'); r.className = 'row'; r.tabIndex = 0;
+      const d = document.createElement('span'); d.className = 'dot'; d.style.background = n.children[s.key] ? 'var(--ok)' : 'var(--slot)';
+      const nm = document.createElement('span'); nm.className = 'nm';
+      nm.textContent = pretty(s.name.replace(/^Slot_/, '')) + ': ' + (n.children[s.key] ? pretty(n.children[s.key].part) : 'empty');
+      r.append(d, nm);
+      r.onclick = () => n.children[s.key] ? selectNode(n.children[s.key].id) : selectSlot(n.id, s.key);
+      rl.append(r);
+    }
+    side.append(rl);
+  }
+  const bar = document.createElement('div'); bar.className = 'inline';
+  if (f.parent) {
+    const rm = document.createElement('button'); rm.className = 'danger'; rm.textContent = 'Remove part';
+    rm.onclick = () => { delete f.parent.children[f.slotKey]; state.sel = f.parent.id; render(); };
+    const sw = document.createElement('button'); sw.textContent = 'Swap part';
+    sw.onclick = () => { const p = f.parent; selectSlot(p.id, f.slotKey); };
+    bar.append(sw, rm);
+  }
+  side.append(bar);
+  side.append(partPalette(n));
+}
+
+// all attachable parts: drag onto a gold slot, or click to put it in the first free slot it fits on the selected part
+function partPalette(n) {
+  const wrap = document.createElement('div'); wrap.className = 'field';
+  const l = document.createElement('div'); l.className = 'label'; l.textContent = 'Add parts'; wrap.append(l);
+  const hint = document.createElement('div'); hint.className = 'note'; hint.textContent = 'Drag a part onto a gold slot, or click one to fit it to this part.';
+  const search = document.createElement('input'); search.type = 'search'; search.id = 'paletteSearch'; search.placeholder = 'Search parts'; search.value = state.filter;
+  const list = document.createElement('div'); list.className = 'picks';
+  const msg = document.createElement('div'); msg.className = 'status';
+  const fill = () => {
+    list.textContent = '';
+    const q = norm(search.value), groups = {};
+    for (const name of Object.keys(CAT.parts)) {
+      if (!CAT.parts[name].inserts.length && !state.showAll) continue;
+      if (q && !norm(name).includes(q)) continue;
+      (groups[category(name)] ||= []).push(name);
+    }
+    for (const c of CATS) {
+      if (!groups[c]) continue;
+      const gh = document.createElement('div'); gh.className = 'grouphead'; gh.textContent = c; list.append(gh);
+      for (const name of groups[c].sort()) {
+        const p = document.createElement('div'); p.className = 'pick'; p.tabIndex = 0;
+        const a = document.createElement('span'); a.className = 'pname';
+        const t = document.createElement('span'); t.textContent = pretty(name);
+        a.append(thumbImg(name), t);
+        p.append(a);
+        draggablePart(p, name);
+        const add = () => {
+          const free = CAT.parts[n.part].slots.find(s => !n.children[s.key] && (state.showAll || compatible(s.name, name)));
+          if (free) fillSlot(n.id, free.key, name);
+          else { msg.className = 'status err'; msg.textContent = `No free slot on ${pretty(n.part)} takes ${pretty(name)}. Drag it onto a slot elsewhere.`; }
+        };
+        p.onclick = add;
+        p.onkeydown = e => { if (e.key === 'Enter') add(); };
+        list.append(p);
+      }
+    }
+  };
+  search.oninput = () => { state.filter = search.value; fill(); };
+  wrap.append(hint, search, msg, list);
+  fill();
+  return wrap;
+}
+
+function renderPicker(side) {
+  const f = findNode(state.selSlot.node); if (!f) { state.selSlot = null; return renderSide(); }
+  const slot = CAT.parts[f.node.part].slots.find(s => s.key === state.selSlot.key);
+  const h = document.createElement('h2'); h.textContent = 'Fill slot'; side.append(h);
+  const meta = document.createElement('div'); meta.className = 'note';
+  meta.textContent = `${pretty(slot.name.replace(/^Slot_/, ''))} on ${pretty(f.node.part)}`; side.append(meta);
+  const search = document.createElement('input'); search.type = 'search'; search.id = 'pickSearch'; search.placeholder = 'Search parts'; search.value = state.filter;
+  const picks = document.createElement('div'); picks.className = 'picks';
+  const fill = () => {
+    picks.textContent = '';
+    const q = norm(search.value);
+    const groups = {};
+    for (const name of Object.keys(CAT.parts)) {
+      const ins = compatible(slot.name, name);
+      if (!ins && !state.showAll) continue;
+      if (!state.showAll && !CAT.parts[name].inserts.length) continue;
+      if (q && !norm(name).includes(q)) continue;
+      (groups[category(name)] ||= []).push([name, ins]);
+    }
+    let count = 0;
+    for (const c of CATS) {
+      if (!groups[c]) continue;
+      const gh = document.createElement('div'); gh.className = 'grouphead'; gh.textContent = c; picks.append(gh);
+      for (const [name, ins] of groups[c].sort()) {
+        const p = document.createElement('div'); p.className = 'pick'; p.tabIndex = 0;
+        const a = document.createElement('span'); a.className = 'pname';
+        const t = document.createElement('span'); t.textContent = pretty(name);
+        a.append(thumbImg(name), t);
+        const b = document.createElement('small'); b.textContent = ins ? '' : 'doesn’t normally fit';
+        p.append(a, b);
+        const choose = () => fillSlot(f.node.id, slot.key, name);
+        draggablePart(p, name);
+        p.onclick = choose;
+        p.onkeydown = e => { if (e.key === 'Enter') choose(); };
+        picks.append(p); count++;
+      }
+    }
+    if (!count) { const e = document.createElement('p'); e.className = 'note'; e.textContent = state.showAll ? 'No parts match.' : 'No parts match. Tick "Ignore slot compatibility" on the left to see every part.'; picks.append(e); }
+  };
+  search.oninput = () => { state.filter = search.value; fill(); };
+  const cancel = document.createElement('button'); cancel.className = 'ghost'; cancel.textContent = 'Cancel';
+  cancel.onclick = () => { state.selSlot = null; render(); };
+  side.append(search, picks, cancel);
+  fill();
+}
+
+// ---------------------------------------------------------------- string
+function toPrefab(node, isRoot) {
+  const info = CAT.parts[node.part];
+  const comps = [...node.extra];
+  if (node.material && (info.savables.includes('PhysicalMaterialPart') || state.anyMat)) comps.push(materialComponent(node.material));
+  if (isRoot && state.kinematic && info.savables.includes('NetworkRigidbody')) {
+    comps.push(node.rigid ? rigidbodyComponent({ ...node.rigid, kinematic: true }) : rigidbodyComponent({ kinematic: true }));
+  } else if (isRoot && node.rigid) comps.push(rigidbodyComponent({ ...node.rigid, kinematic: false }));
+  const p = { hash: info.hash, components: comps, entities: node.extraEntities, children: [] };
+  for (const s of info.slots) { const c = node.children[s.key]; if (c) p.children.push({ parentHash: s.hash, prefab: toPrefab(c, false) }); }
+  for (const lost of node.lostChildren || []) p.children.push(lost);
+  return p;
+}
+function updateString() {
+  const out = $('string');
+  if (!state.root) { out.value = ''; return; }
+  try { out.value = encode(toPrefab(state.root, true)); setStatus('outStatus', ''); }
+  catch (e) { out.value = ''; setStatus('outStatus', 'Could not build the string: ' + e.message, 'err'); }
+}
+function fromPrefab(p) {
+  const name = HASH2NAME[p.hash];
+  if (!name) throw new Error(`Prefab ${p.hash} isn't in this editor's part list`);
+  const n = newNode(name);
+  for (const c of p.components) {
+    if (c.hash === COMPONENT.PhysicalMaterialPart) n.material = readMaterial(c);
+    else if (c.hash === COMPONENT.NetworkRigidbody) { n.rigid = readRigidbody(c); if (n.rigid.kinematic) state.kinematic = true; }
+    else n.extra.push(c);
+  }
+  n.extraEntities = p.entities;
+  n.lostChildren = [];
+  const slots = CAT.parts[name].slots;
+  for (const ch of p.children) {
+    const s = slots.find(x => x.hash === ch.parentHash && !n.children[x.key]);
+    if (s) n.children[s.key] = fromPrefab(ch.prefab);
+    else n.lostChildren.push(ch);
+  }
+  return n;
+}
+function loadString(str) {
+  try {
+    const p = decode(str);
+    state.kinematic = false;
+    state.root = fromPrefab(p); state.sel = state.root.id; state.selSlot = null;
+    $('rootSel').value = state.root.part;
+    render(); fit();
+    setStatus('outStatus', 'Loaded. Everything the editor doesn’t show is kept as it was.', 'ok');
+  } catch (e) { setStatus('outStatus', 'That string didn’t load: ' + e.message, 'err'); }
+}
+function setStatus(id, msg, cls = '') { const s = $(id); s.textContent = msg; s.className = 'status ' + cls; }
+
+// ---------------------------------------------------------------- saved designs (private store, else this browser)
+let db = null, me = null;
+const LS = 'stringforge.designs';
+const lsGet = () => { try { return JSON.parse(localStorage.getItem(LS) || '[]'); } catch { return []; } };
+const lsSet = v => { try { localStorage.setItem(LS, JSON.stringify(v)); } catch {} };
+// Private store: one document per design directly under data/users/<id>/ (document paths need an even number of parts).
+const userDoc = id => db.doc(`data/users/${me}/design-${id}`);
+async function listSaved() {
+  const out = lsGet().map(x => ({ ...x, where: 'browser' }));
+  if (db && me) {
+    const snap = await db.collection(`data/users/${me}`).get();
+    for (const d of snap.docs) {
+      const v = d.data();
+      if (d.id.startsWith('design-') && v && typeof v.string === 'string') out.push({ id: d.id.slice(7), ...v, where: 'store' });
+    }
+  }
+  const seen = new Set();
+  return out.sort((a, b) => (b.updated || 0) - (a.updated || 0)).filter(x => !seen.has(x.id) && seen.add(x.id));
+}
+const errText = e => (e && (e.message || e.code)) || String(e);
+async function renderSaved() {
+  const box = $('savedList'); box.textContent = '';
+  let items = [];
+  try { items = await listSaved(); } catch (e) { items = lsGet(); setStatus('saveStatus', 'Saved designs couldn\u2019t be read from your store (' + errText(e) + '). Showing ones saved in this browser.', 'err'); }
+  if (!items.length) { const p = document.createElement('div'); p.className = 'note'; p.textContent = 'Nothing saved yet.'; box.append(p); return; }
+  for (const it of items) {
+    const r = document.createElement('div'); r.className = 'row'; r.tabIndex = 0;
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = it.name;
+    const del = document.createElement('button'); del.className = 'danger'; del.textContent = 'Delete'; del.style.padding = '2px 8px';
+    let armed = false;
+    del.onclick = async ev => {
+      ev.stopPropagation();
+      if (!armed) { armed = true; del.textContent = 'Sure?'; setTimeout(() => { armed = false; del.textContent = 'Delete'; }, 3000); return; }
+      try {
+        lsSet(lsGet().filter(x => x.id !== it.id));
+        if (db && me && it.where === 'store') await userDoc(it.id).delete();
+        renderSaved();
+      } catch (e) { setStatus('saveStatus', 'Delete failed: ' + errText(e), 'err'); }
+    };
+    r.append(nm, del);
+    const open = () => { $('string').value = it.string; loadString(it.string); $('saveName').value = it.name; };
+    r.onclick = open;
+    r.onkeydown = e => { if (e.key === 'Enter') open(); };
+    box.append(r);
+  }
+}
+$('saveBtn').onclick = async () => {
+  const name = $('saveName').value.trim() || (state.root ? pretty(state.root.part) : 'Design');
+  const string = $('string').value;
+  if (!string) { setStatus('saveStatus', 'Build something first.', 'err'); return; }
+  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'design';
+  const rec = { name, string, updated: Date.now() };
+  if (db && me) {
+    try {
+      await userDoc(id).set(rec);
+      lsSet(lsGet().filter(x => x.id !== id));
+      setStatus('saveStatus', `Saved "${name}".`, 'ok');
+      renderSaved();
+      return;
+    } catch (e) {
+      lsSet([...lsGet().filter(x => x.id !== id), { id, ...rec }]);
+      setStatus('saveStatus', `Saved "${name}" in this browser only (your store said: ${errText(e)}).`, 'err');
+      renderSaved();
+      return;
+    }
+  }
+  lsSet([...lsGet().filter(x => x.id !== id), { id, ...rec }]);
+  setStatus('saveStatus', `Saved "${name}" in this browser.`, 'ok');
+  renderSaved();
+};
+
+// ---------------------------------------------------------------- wiring
+function render() { renderTree(); renderSide(); rebuild3D(); updateString(); }
+function setRoot(name) {
+  state.root = newNode(name); state.sel = state.root.id; state.selSlot = null; state.kinematic = false;
+  render(); fit();
+}
+$('fitBtn').onclick = fit;
+const rulesNote = () => { $('rulesNote').hidden = !(state.showAll || state.anyMat); };
+$('ignoreFitCb').onchange = e => { state.showAll = e.target.checked; rulesNote(); render(); };
+$('anyMatCb').onchange = e => { state.anyMat = e.target.checked; rulesNote(); render(); };
+$('slotsBtn').onclick = () => { showSlots = !showSlots; $('slotsBtn').setAttribute('aria-pressed', String(showSlots)); rebuild3D(); };
+$('spinBtn').onclick = () => { spin = !spin; $('spinBtn').setAttribute('aria-pressed', String(spin)); if (!spin) { built.rotation.y = 0; } };
+$('copyBtn').onclick = async () => {
+  const t = $('string');
+  if (!t.value) return;
+  try { await navigator.clipboard.writeText(t.value); setStatus('outStatus', 'Copied. Paste it after your spawn command.', 'ok'); }
+  catch { t.focus(); t.select(); setStatus('outStatus', 'Selected. Press Ctrl+C (or Cmd+C) to copy.', ''); }
+};
+$('loadBtn').onclick = () => loadString($('string').value);
+
+async function boot() {
+  const [c, b] = await Promise.all([fetch('catalog.json').then(r => r.json()), fetch('models.b64.txt').then(r => r.text()).then(t => { const bin = atob(t.trim()); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; })]);
+  CAT = c; BLOB = b;
+  for (const [n, p] of Object.entries(CAT.parts)) HASH2NAME[p.hash] = n;
+  const sel = $('rootSel');
+  const groups = {};
+  for (const n of Object.keys(CAT.parts)) (groups[category(n)] ||= []).push(n);
+  for (const cName of CATS) {
+    if (!groups[cName]) continue;
+    const og = document.createElement('optgroup'); og.label = cName;
+    for (const n of groups[cName].sort()) { const o = document.createElement('option'); o.value = n; o.textContent = pretty(n); og.append(o); }
+    sel.append(og);
+  }
+  sel.onchange = () => setRoot(sel.value);
+  // a sample to start from: a short handle with a guard, greatsword blade and pommel, in mythril
+  const r = newNode('Handle_Short');
+  const guard = newNode('Large_Guard_Rectangle'); guard.material = MATERIALS.Gold;
+  const blade = newNode('Great_Sword_Blade'); blade.material = MATERIALS.Mythril;
+  guard.children[CAT.parts.Large_Guard_Rectangle.slots[0].key] = blade;
+  const hs = CAT.parts.Handle_Short.slots;
+  r.children[hs.find(s => s.name === 'Slot_Large_SwordType_Craft').key] = guard;
+  const pom = newNode('Pommel'); pom.material = MATERIALS.Gold;
+  r.children[hs.filter(s => s.name === 'Slot_PommelType')[1].key] = pom;
+  state.root = r; state.sel = r.id; sel.value = 'Handle_Short';
+  render(); fit();
+  requestAnimationFrame(loop);
+  renderSaved();
+  // private saved designs, if this viewer has them
+  try {
+    const [d, u] = await Promise.all([window.claude?.use?.('db'), window.claude?.use?.('user')]);
+    if (d && u) { me = await u.id(); if (me) { db = d; renderSaved(); } }
+  } catch { db = null; }
+}
+boot().catch(e => setStatus('outStatus', 'The part data didn’t load: ' + e.message, 'err'));
+</script>
+
+</body>
+</html>
