@@ -131,6 +131,21 @@ header nav { margin-left: auto; }
 .card .acts button, .card .acts a { font-size: 12px; padding: 5px 9px; }
 .card .acts a { color: var(--ink); border: 1px solid var(--line); border-radius: 7px; text-decoration: none; }
 .likes { font-variant-numeric: tabular-nums; }
+details.box { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: color-mix(in srgb, var(--bg) 60%, transparent); }
+details.box > summary { cursor: pointer; font-weight: 500; padding: 2px 0; }
+details.box[open] > summary { margin-bottom: 6px; }
+details.box > * + * { margin-top: 6px; }
+.fields { display: flex; flex-direction: column; gap: 6px; }
+.fields .nested, .nested { border-left: 2px solid var(--line); padding-left: 8px; display: flex; flex-direction: column; gap: 6px; }
+.fld { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 120px); gap: 2px 8px; align-items: center; font-size: 13px; }
+.fld small { grid-column: 1 / -1; }
+.fld small:empty { display: none; }
+.fld input, .xyz input { width: 100%; min-width: 0; padding: 4px 6px; font-variant-numeric: tabular-nums; }
+.xyz { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr)); gap: 4px 6px; align-items: center; }
+.xyz .label:last-of-type + input { grid-column: span 1; }
+button.small { padding: 3px 9px; font-size: 12px; align-self: flex-start; }
+.label.sect { padding: 10px 8px 0; color: var(--ink); }
+input[type=number] { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; }
 @media (max-width: 980px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 56vh auto auto auto; grid-template-areas: "head" "stage" "side" "tree" "out"; }
   #gallery { grid-row: 2 / 6; }
@@ -221,7 +236,7 @@ header nav { margin-left: auto; }
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script type="module">
-import { encode, decode, materialComponent, rigidbodyComponent, readMaterial, readRigidbody, COMPONENT, MATERIALS } from './attstring.js';
+import { encode, decode, materialComponent, readMaterial, COMPONENT, MATERIALS, SCHEMAS, readComponent, writeComponent, defaultsFor } from './attstring.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -242,10 +257,14 @@ const MAT_LABEL = { metal: 'Metals', wood: 'Woods', leather: 'Leathers', fabric:
 const matName = h => Object.keys(MATERIALS).find(k => MATERIALS[k] === h);
 
 // ---------------------------------------------------------------- data
-let CAT, BLOB, HASH2NAME = {};
-const state = { root: null, sel: null, selSlot: null, kinematic: false, showAll: false, anyMat: false, filter: '' };
+let CAT, BLOB, HASH2NAME = {}, NOMODEL = null;
+const state = { root: null, sel: null, selSlot: null, showAll: false, anyMat: false, filter: '', moreParts: false };
 let uid = 0;
-const newNode = part => ({ id: ++uid, part, material: null, children: {}, extra: [], extraEntities: [] });
+// cs: the part's settings in string order: {name, data, version} when the editor knows the layout, else {hash, version, bits} kept as loaded.
+// ents: inner pieces of the part (fire, wicks, ...) that carry their own settings: {hash, alive, cs}.
+const newNode = part => ({ id: ++uid, part, material: null, children: {}, cs: [], ents: [], pos: [0, 0, 0], rot: [0, 0, 0, 1], scale: 1, lostChildren: [] });
+const compName = c => c.name || CAT.componentNames?.[c.hash] || `Setting ${c.hash}`;
+const words = n => n.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 
 function slotBase(name) { return norm(name.replace(/^(Slot|Insert)_/, '').replace(/_\(\d+\)$/, '')).replace(/(craft|deco)$/, ''); }
 function compatible(slotName, part) {
@@ -257,6 +276,14 @@ function compatible(slotName, part) {
 }
 function category(n) {
   const l = n.toLowerCase();
+  const p = CAT.parts[n];
+  if (p && p.nomodel) {
+    if (/stew|soup|cooked|ripe|burnt|meat|apple|berry|carrot|potato|onion|garlic|pumpkin|mushroom|egg|bread|dough|fruit|drumstick|leg_|food|recipe|fish|salt|sugar|flour|seed|flower|plant|gourd/.test(l)) return 'Food & plants';
+    if (/spawner|spawn_|population|trial|phantom|wyrm|turabada|babu|spriggull|dummy|creature|wolf|bear|crab|golem|wisp/.test(l)) return 'Creatures & spawners';
+    if (/logic|teleport|lever|button|pressure|trigger|effect|proto|test_|debug|auto_cam|walk_|chunk|generator|point|respawner|info_board/.test(l)) return 'Logic, effects & tests';
+    if (/woodcut|tree|boulder|rock|ore_|cluster|cave|root|stone|sand|vent|bridge|platform|gate|wall|door|building|chest|crate|storage|forge|anvil|lectern|table|shelf|chess|bank|lockbox|mould|furnace|path/.test(l)) return 'World & building';
+    return 'Tools & items';
+  }
   if (l.includes('ingot') || l.includes('wyrm') || l.includes('dais') || l.includes('gotera') || l.includes('turabada') || l.includes('debug')) return 'Other';
   if (l.includes('handle') || l.startsWith('rod_') || l.includes('stick') || l.includes('club')) return 'Handles & rods';
   if (l.includes('guard') || l.includes('pole_hugger')) return 'Guards';
@@ -270,7 +297,8 @@ function category(n) {
   if (l.includes('bag') || l.includes('pouch') || l.includes('attachment')) return 'Bags';
   return 'Other';
 }
-const CATS = ['Handles & rods', 'Blades', 'Guards', 'Pommels', 'Edges', 'Heads & spikes', 'Shields', 'Craft pieces', 'Bows & arrows', 'Bags', 'Other'];
+const CATS = ['Handles & rods', 'Blades', 'Guards', 'Pommels', 'Edges', 'Heads & spikes', 'Shields', 'Craft pieces', 'Bows & arrows', 'Bags', 'Other',
+  'Tools & items', 'Food & plants', 'World & building', 'Creatures & spawners', 'Logic, effects & tests'];
 
 // ---------------------------------------------------------------- 3D
 const canvas = $('stage');
@@ -487,19 +515,25 @@ function rebuild3D() {
   scene.add(built);
   paintMarkers();
 }
+const offsetM = n => new THREE.Matrix4().compose(new THREE.Vector3(...n.pos), new THREE.Quaternion(...n.rot).normalize(), new THREE.Vector3().setScalar(n.scale || 1));
+// where a child sits: slot on the parent, then the child's own offset, then back from the child's insert point
+function childWorld(parentWorld, slot, child) {
+  const sw = slot.m ? parentWorld.clone().multiply(M4(slot.m)) : parentWorld.clone();
+  sw.multiply(offsetM(child));
+  const ins = compatible(slot.name, child.part) || CAT.parts[child.part].inserts[0];
+  return ins && ins.m ? sw.multiply(M4(ins.m).invert()) : sw;
+}
 function place(node, world) {
+  if (node === state.root) world = new THREE.Matrix4().compose(new THREE.Vector3(), new THREE.Quaternion(...node.rot).normalize(), new THREE.Vector3().setScalar(node.scale || 1));
   const mesh = colouredMesh(node, state.sel === node.id);
   mesh.matrixAutoUpdate = false; mesh.matrix.copy(world);
   built.add(mesh);
   const info = CAT.parts[node.part];
   for (const s of info.slots) {
-    const sw = world.clone().multiply(M4(s.m));
+    const sw = s.m ? world.clone().multiply(M4(s.m)) : world.clone();
     const child = node.children[s.key];
-    if (child) {
-      const ins = compatible(s.name, child.part) || CAT.parts[child.part].inserts[0];
-      const cw = ins ? sw.clone().multiply(M4(ins.m).invert()) : sw;
-      place(child, cw);
-    } else if (showSlots || dragPart) {
+    if (child) place(child, childWorld(world, s, child));
+    else if (showSlots || dragPart) {
       const dot = new THREE.Mesh(slotGeo, MK.idle);
       dot.renderOrder = 10;
       dot.position.setFromMatrixPosition(sw);
@@ -531,6 +565,7 @@ thumbScene.add(new THREE.HemisphereLight(0xdfe6f0, 0x3a3226, 0.8));
 const thumbCam = new THREE.PerspectiveCamera(30, 1, 0.001, 100);
 const thumbCache = {}, thumbWaiting = {}, thumbQueue = [];
 function thumbImg(name) {
+  if (CAT.parts[name]?.nomodel) name = '__box';
   const img = document.createElement('img'); img.className = 'thumb'; img.alt = ''; img.decoding = 'async';
   if (thumbCache[name]) img.src = thumbCache[name];
   else { (thumbWaiting[name] ||= []).push(img); if (!thumbQueue.includes(name)) thumbQueue.push(name); }
@@ -538,7 +573,7 @@ function thumbImg(name) {
 }
 function drawThumb(name) {
   if (!thumbR) { thumbR = new THREE.WebGLRenderer({ canvas: thumbCanvas, antialias: true, alpha: true, preserveDrawingBuffer: true }); thumbR.outputEncoding = THREE.sRGBEncoding; thumbR.setClearColor(0x000000, 0); }
-  const mesh = colouredMesh({ id: -1, part: name, material: null }, false);
+  const mesh = colouredMesh({ id: -1, part: name === '__box' ? NOMODEL : name, material: null }, false);
   mesh.geometry.computeBoundingBox();
   const box = mesh.geometry.boundingBox, size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
   // lay long parts diagonally so they fill the square
@@ -692,7 +727,7 @@ function markTreeDrops() {
     r.style.opacity = dragPart && !ok ? '0.45' : '';
   });
 }
-function selectSlot(nodeId, key) { state.sel = null; state.selSlot = { node: nodeId, key }; state.filter = ''; render(); }
+function selectSlot(nodeId, key) { state.sel = null; state.selSlot = { node: nodeId, key }; state.filter = ''; state.moreParts = false; render(); }
 
 // ---------------------------------------------------------------- UI: tree
 function renderTree() {
@@ -756,6 +791,177 @@ function materialSelect(node) {
   return sel;
 }
 
+// ---------------------------------------------------------------- UI: position / rotation / size, settings, inner pieces
+const DEG = 180 / Math.PI;
+const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
+function numInput(value, onValue, opts = {}) {
+  const i = document.createElement('input'); i.type = 'number'; i.step = opts.step || 'any'; i.value = String(value);
+  if (opts.min != null) i.min = opts.min;
+  if (opts.label) i.setAttribute('aria-label', opts.label);
+  i.oninput = () => { const v = Number(i.value); if (i.value !== '' && Number.isFinite(v)) onValue(v); };
+  return i;
+}
+const changed = () => { rebuild3D(); updateString(); };
+function transformEditor(n, isRoot) {
+  const d = document.createElement('details'); d.className = 'box';
+  const isDefault = n.pos.every(v => v === 0) && n.rot[0] === 0 && n.rot[1] === 0 && n.rot[2] === 0 && (n.scale ?? 1) === 1;
+  d.open = !isDefault;
+  const sm = document.createElement('summary'); sm.textContent = 'Position, rotation & size' + (isDefault ? '' : ' (changed)'); d.append(sm);
+  const note = document.createElement('p'); note.className = 'note';
+  note.textContent = isRoot ? 'Turns and resizes the whole thing. Position is where it spawns relative to the spawn point; most strings leave it at 0.'
+    : 'Shift this part away from its slot. Most strings leave these at 0; size makes the part bigger or smaller.';
+  d.append(note);
+  const grid = document.createElement('div'); grid.className = 'xyz';
+  const row = (label, vals, set, step) => {
+    const l = document.createElement('span'); l.className = 'label'; l.textContent = label; grid.append(l);
+    vals.forEach((v, k) => grid.append(numInput(round(v), x => set(k, x), { step, label: `${label} ${'XYZ'[k]}` })));
+  };
+  row('Position (m)', n.pos, (k, x) => { n.pos[k] = x; changed(); }, 0.01);
+  const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...n.rot).normalize());
+  const deg = [e.x * DEG, e.y * DEG, e.z * DEG];
+  row('Rotation (°)', deg, (k, x) => {
+    deg[k] = x;
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg[0] / DEG, deg[1] / DEG, deg[2] / DEG));
+    n.rot = [q.x, q.y, q.z, q.w]; changed();
+  }, 5);
+  const l = document.createElement('span'); l.className = 'label'; l.textContent = 'Size'; grid.append(l);
+  grid.append(numInput(round(n.scale ?? 1), x => { n.scale = x; changed(); }, { step: 0.1, label: 'Size' }));
+  d.append(grid);
+  const reset = document.createElement('button'); reset.className = 'ghost'; reset.textContent = 'Reset';
+  reset.onclick = () => { n.pos = [0, 0, 0]; n.rot = [0, 0, 0, 1]; n.scale = 1; render(); };
+  d.append(reset);
+  return d;
+}
+
+// what a u32 that looks like a game id refers to, for the hint under the box
+function idHint(v) {
+  if (HASH2NAME[v]) return pretty(HASH2NAME[v]);
+  const m = matName(v); if (m) return 'material ' + pretty(m);
+  if (CAT.componentNames?.[v]) return CAT.componentNames[v];
+  return '';
+}
+function fieldsEditor(fields, obj, rerender) {
+  const box = document.createElement('div'); box.className = 'fields';
+  for (const [name, type, sub, nullable] of fields) {
+    const label = words(name);
+    if (type === 'bool') {
+      const c = document.createElement('label'); c.className = 'check';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!obj[name];
+      cb.onchange = () => { obj[name] = cb.checked; updateString(); };
+      c.append(cb, document.createTextNode(label)); box.append(c);
+    } else if (type === 'f32' || type === 'u32' || type === 'i32' || type === 'u64') {
+      const f = document.createElement('label'); f.className = 'fld';
+      const t = document.createElement('span'); t.textContent = label;
+      const hint = document.createElement('small'); hint.className = 'note';
+      const showHint = () => { hint.textContent = type === 'u32' ? idHint(obj[name]) : ''; };
+      const lim = { u32: [0, 4294967295], i32: [-2147483648, 2147483647], u64: [0, Number.MAX_SAFE_INTEGER] }[type];
+      const inp = numInput(obj[name] ?? 0, v => {
+        if (type !== 'f32') v = Math.trunc(v);
+        if (lim) v = Math.min(lim[1], Math.max(lim[0], v));
+        obj[name] = v; showHint(); updateString();
+      }, { step: type === 'f32' ? 'any' : 1, min: lim ? lim[0] : null });
+      showHint();
+      f.append(t, inp, hint); box.append(f);
+    } else if (type === 'u32list') {
+      const f = document.createElement('label'); f.className = 'fld';
+      const t = document.createElement('span'); t.textContent = label + ' (numbers, comma separated)';
+      const inp = document.createElement('input'); inp.type = 'text'; inp.value = (obj[name] || []).join(', ');
+      inp.oninput = () => { obj[name] = inp.value.split(/[^0-9]+/).filter(Boolean).map(x => Math.min(4294967295, Number(x))); updateString(); };
+      f.append(t, inp); box.append(f);
+    } else if (type === 'opt') {
+      const c = document.createElement('label'); c.className = 'check';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = obj[name] != null;
+      cb.onchange = () => { obj[name] = cb.checked ? defaultsFor(sub) : null; updateString(); rerender(); };
+      c.append(cb, document.createTextNode(label)); box.append(c);
+      if (obj[name] != null) { const inner = fieldsEditor(sub, obj[name], rerender); inner.classList.add('nested'); box.append(inner); }
+    } else if (type === 'list') {
+      const arr = obj[name] ||= [];
+      const head = document.createElement('div'); head.className = 'label'; head.textContent = `${label} (${arr.length})`; box.append(head);
+      arr.forEach((it, idx) => {
+        const item = document.createElement('div'); item.className = 'nested';
+        if (it == null) { const e = document.createElement('div'); e.className = 'note'; e.textContent = 'Empty entry'; item.append(e); }
+        else item.append(fieldsEditor(sub, it, rerender));
+        const rm = document.createElement('button'); rm.className = 'danger small'; rm.textContent = 'Remove entry';
+        rm.onclick = () => { arr.splice(idx, 1); updateString(); rerender(); };
+        item.append(rm); box.append(item);
+      });
+      const add = document.createElement('button'); add.className = 'small'; add.textContent = 'Add entry';
+      add.onclick = () => { arr.push(defaultsFor(sub)); updateString(); rerender(); };
+      box.append(add);
+    }
+  }
+  return box;
+}
+
+// one part's (or inner piece's) settings: edit known ones, keep unknown ones as loaded, add or remove any
+function settingsEditor(cs, savables, title, attach = null) {
+  const wrap = document.createElement('div'); wrap.className = 'field';
+  const h = document.createElement('div'); h.className = 'label'; h.textContent = title; wrap.append(h);
+  const shown = cs.filter(c => c.name !== 'PhysicalMaterialPart');
+  if (!shown.length) { const p = document.createElement('div'); p.className = 'note'; p.textContent = 'None in the string; the game uses its defaults.'; wrap.append(p); }
+  for (const c of shown) {
+    const d = document.createElement('details'); d.className = 'box';
+    const sm = document.createElement('summary'); sm.textContent = words(compName(c)); d.append(sm);
+    if (c.name && SCHEMAS[c.name]) d.append(fieldsEditor(SCHEMAS[c.name].fields, c.data, renderSide));
+    else { const p = document.createElement('p'); p.className = 'note'; p.textContent = `Kept exactly as loaded (${c.bits.length} bits, version ${c.version || '?'}). The editor can’t show this one’s values yet.`; d.append(p); }
+    const rm = document.createElement('button'); rm.className = 'danger small'; rm.textContent = 'Remove setting';
+    rm.onclick = () => { cs.splice(cs.indexOf(c), 1); render(); };
+    d.append(rm); wrap.append(d);
+  }
+  const have = new Set(cs.map(c => c.name || CAT.componentNames?.[c.hash]));
+  const sel = document.createElement('select'); sel.setAttribute('aria-label', 'Add a setting to ' + title);
+  const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Add a setting…'; sel.append(o0);
+  const usual = savables.filter(n => SCHEMAS[n] && n !== 'PhysicalMaterialPart' && !have.has(n));
+  const other = Object.keys(SCHEMAS).filter(n => n !== 'PhysicalMaterialPart' && !have.has(n) && !usual.includes(n));
+  const group = (label, names) => {
+    if (!names.length) return;
+    const og = document.createElement('optgroup'); og.label = label;
+    for (const n of names) { const o = document.createElement('option'); o.value = n; o.textContent = words(n); og.append(o); }
+    sel.append(og);
+  };
+  group('This part has', usual);
+  group('Not normally on this part', other);
+  sel.onchange = () => {
+    const n = sel.value; if (!n) return;
+    if (attach) attach();
+    cs.push({ name: n, data: defaultsFor(SCHEMAS[n].fields), version: SCHEMAS[n].version });
+    render();
+  };
+  if (usual.length + other.length) wrap.append(sel);
+  const unknown = savables.filter(n => !SCHEMAS[n] && !have.has(n));
+  if (unknown.length) { const p = document.createElement('div'); p.className = 'note'; p.textContent = 'Also saves: ' + unknown.map(words).join(', ') + ' (the editor can’t set these yet).'; wrap.append(p); }
+  return wrap;
+}
+
+// inner pieces (a torch's fire, a lantern's wick...) that carry their own settings
+function entityList(n, info) {
+  const known = (info.entities || []).map(e => ({ ...e, ent: n.ents.find(x => x.hash === e.hash) }));
+  for (const e of n.ents) if (!known.some(k => k.hash === e.hash)) known.push({ hash: e.hash, name: CAT.componentNames?.[e.hash] || `Piece ${e.hash}`, savables: [], ent: e });
+  if (!known.length) return null;
+  const wrap = document.createElement('div'); wrap.className = 'field';
+  const h = document.createElement('div'); h.className = 'label'; h.textContent = 'Inner pieces'; wrap.append(h);
+  for (const k of known) {
+    const d = document.createElement('details'); d.className = 'box';
+    const sm = document.createElement('summary'); sm.textContent = pretty(k.name) + (k.ent ? '' : ' (game default)'); d.append(sm);
+    const ent = k.ent || { hash: k.hash, alive: true, cs: [] };
+    if (k.ent) {
+      const c = document.createElement('label'); c.className = 'check';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = ent.alive !== false;
+      cb.onchange = () => { ent.alive = cb.checked; updateString(); };
+      c.append(cb, document.createTextNode('Present (untick to spawn without it)'));
+      d.append(c);
+    }
+    d.append(settingsEditor(ent.cs, k.savables, 'Settings of ' + pretty(k.name), () => { if (!n.ents.includes(ent)) n.ents.push(ent); }));
+    if (k.ent) {
+      const rm = document.createElement('button'); rm.className = 'ghost small'; rm.textContent = 'Back to game default';
+      rm.onclick = () => { n.ents.splice(n.ents.indexOf(ent), 1); render(); };
+      d.append(rm);
+    }
+    wrap.append(d);
+  }
+  return wrap;
+}
+
 function renderSide() {
   const side = $('side');
   side.textContent = '';
@@ -778,18 +984,24 @@ function renderSide() {
   } else {
     const p = document.createElement('p'); p.className = 'note'; p.textContent = 'This part’s material can’t normally be set by string. Tick "Allow any material on any part" to set one anyway.'; side.append(p);
   }
+  if (info.nomodel) { const p = document.createElement('p'); p.className = 'note'; p.textContent = 'No 3D model for this one yet, so it shows as a box. Its string is still exact.'; side.append(p); }
   if (!f.parent && info.savables.includes('NetworkRigidbody')) {
     const c = document.createElement('label'); c.className = 'check';
-    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'kinCb'; cb.checked = state.kinematic;
-    cb.onchange = () => { state.kinematic = cb.checked; render(); };
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'kinCb';
+    const rb = n.cs.find(x => x.name === 'NetworkRigidbody');
+    cb.checked = !!rb?.data.isKinematic;
+    cb.onchange = () => {
+      let r = n.cs.find(x => x.name === 'NetworkRigidbody');
+      if (!r) { r = { name: 'NetworkRigidbody', data: defaultsFor(SCHEMAS.NetworkRigidbody.fields), version: SCHEMAS.NetworkRigidbody.version }; n.cs.push(r); }
+      r.data.isKinematic = cb.checked; render();
+    };
     c.append(cb, document.createTextNode('Spawn frozen in place (kinematic)'));
     side.append(c);
   }
-  if (n.extra.length || n.extraEntities.length) {
-    const p = document.createElement('p'); p.className = 'note';
-    p.textContent = `Also carries ${n.extra.length + n.extraEntities.length} setting(s) from a loaded string, kept as they were.`;
-    side.append(p);
-  }
+  side.append(transformEditor(n, !f.parent));
+  side.append(settingsEditor(n.cs, info.savables, 'Settings', () => n));
+  const entList = entityList(n, info);
+  if (entList) side.append(entList);
   const slots = info.slots;
   if (slots.length) {
     const l = document.createElement('div'); l.className = 'label'; l.textContent = 'Slots'; side.append(l);
@@ -871,33 +1083,47 @@ function renderPicker(side) {
   const fill = () => {
     picks.textContent = '';
     const q = norm(search.value);
-    const groups = {};
+    const fits = {}, rest = {};
+    let nFits = 0, nRest = 0;
     for (const name of Object.keys(CAT.parts)) {
-      const ins = compatible(slot.name, name);
-      if (!ins && !state.showAll) continue;
-      if (!state.showAll && !CAT.parts[name].inserts.length) continue;
       if (q && !norm(name).includes(q)) continue;
-      (groups[category(name)] ||= []).push([name, ins]);
+      const ins = compatible(slot.name, name);
+      if (ins) { (fits[category(name)] ||= []).push(name); nFits++; }
+      else { (rest[category(name)] ||= []).push(name); nRest++; }
     }
-    let count = 0;
-    for (const c of CATS) {
-      if (!groups[c]) continue;
-      const gh = document.createElement('div'); gh.className = 'grouphead'; gh.textContent = c; picks.append(gh);
-      for (const [name, ins] of groups[c].sort()) {
-        const p = document.createElement('div'); p.className = 'pick'; p.tabIndex = 0;
-        const a = document.createElement('span'); a.className = 'pname';
-        const t = document.createElement('span'); t.textContent = pretty(name);
-        a.append(thumbImg(name), t);
-        const b = document.createElement('small'); b.textContent = ins ? '' : 'doesn’t normally fit';
-        p.append(a, b);
-        const choose = () => fillSlot(f.node.id, slot.key, name);
-        draggablePart(p, name);
-        p.onclick = choose;
-        p.onkeydown = e => { if (e.key === 'Enter') choose(); };
-        picks.append(p); count++;
+    const list = (groups, fitsHere) => {
+      for (const c of CATS) {
+        if (!groups[c]) continue;
+        const gh = document.createElement('div'); gh.className = 'grouphead'; gh.textContent = c; picks.append(gh);
+        for (const name of groups[c].sort()) {
+          const p = document.createElement('div'); p.className = 'pick'; p.tabIndex = 0;
+          const a = document.createElement('span'); a.className = 'pname';
+          const t = document.createElement('span'); t.textContent = pretty(name);
+          a.append(thumbImg(name), t);
+          const b = document.createElement('small'); b.textContent = fitsHere ? '' : CAT.parts[name].nomodel ? 'no model yet' : '';
+          p.append(a, b);
+          const choose = () => fillSlot(f.node.id, slot.key, name);
+          draggablePart(p, name);
+          p.onclick = choose;
+          p.onkeydown = e => { if (e.key === 'Enter') choose(); };
+          picks.append(p);
+        }
       }
+    };
+    const head = t => { const h = document.createElement('div'); h.className = 'label sect'; h.textContent = t; picks.append(h); };
+    head(nFits ? `Fits this slot (${nFits})` : 'Nothing made for this slot' + (q ? ' matches' : ''));
+    list(fits, true);
+    if (!nRest) return;
+    if (q || state.showAll || state.moreParts) {
+      head(`Everything else (${nRest}) · the game still accepts these in a string`);
+      list(rest, false);
+    } else {
+      const more = document.createElement('button'); more.className = 'small';
+      more.textContent = `Show every other part (${nRest})`;
+      more.onclick = () => { state.moreParts = true; fill(); };
+      const n = document.createElement('p'); n.className = 'note'; n.textContent = 'Strings can put any part in any slot, like tools built from craft pieces. Search above to find one quickly.';
+      picks.append(more, n);
     }
-    if (!count) { const e = document.createElement('p'); e.className = 'note'; e.textContent = state.showAll ? 'No parts match.' : 'No parts match. Tick "Ignore slot compatibility" on the left to see every part.'; picks.append(e); }
   };
   search.oninput = () => { state.filter = search.value; fill(); };
   const cancel = document.createElement('button'); cancel.className = 'ghost'; cancel.textContent = 'Cancel';
@@ -907,35 +1133,47 @@ function renderPicker(side) {
 }
 
 // ---------------------------------------------------------------- string
-function toPrefab(node, isRoot) {
+function encodeCs(cs, node) {
+  const out = [];
+  const matOk = node && node.material && (CAT.parts[node.part].savables.includes('PhysicalMaterialPart') || state.anyMat);
+  let matDone = false;
+  for (const c of cs) {
+    if (c.name === 'PhysicalMaterialPart') { if (matOk && !matDone) { out.push({ ...materialComponent(node.material), version: c.version || 1 }); matDone = true; } }
+    else if (c.name) { const w = writeComponent(c.name, c.data, c.version); w.version = c.version ?? w.version; out.push(w); }
+    else out.push({ hash: c.hash, version: c.version, bits: c.bits });
+  }
+  if (matOk && !matDone) out.push(materialComponent(node.material));
+  return out;
+}
+function toPrefab(node) {
   const info = CAT.parts[node.part];
-  const comps = [...node.extra];
-  if (node.material && (info.savables.includes('PhysicalMaterialPart') || state.anyMat)) comps.push(materialComponent(node.material));
-  if (isRoot && state.kinematic && info.savables.includes('NetworkRigidbody')) {
-    comps.push(node.rigid ? rigidbodyComponent({ ...node.rigid, kinematic: true }) : rigidbodyComponent({ kinematic: true }));
-  } else if (isRoot && node.rigid) comps.push(rigidbodyComponent({ ...node.rigid, kinematic: false }));
-  const p = { hash: info.hash, components: comps, entities: node.extraEntities, children: [] };
-  for (const s of info.slots) { const c = node.children[s.key]; if (c) p.children.push({ parentHash: s.hash, prefab: toPrefab(c, false) }); }
+  const p = { hash: info.hash, position: node.pos, rotation: node.rot, scale: node.scale ?? 1, components: encodeCs(node.cs, node),
+    entities: node.ents.filter(e => e.cs.length || e.loaded || e.alive === false).map(e => ({ hash: e.hash, alive: e.alive !== false, components: encodeCs(e.cs, null) })),
+    children: [] };
+  for (const s of info.slots) { const c = node.children[s.key]; if (c) p.children.push({ parentHash: s.hash, prefab: toPrefab(c) }); }
   for (const lost of node.lostChildren || []) p.children.push(lost);
   return p;
 }
 function updateString() {
   const out = $('string');
   if (!state.root) { out.value = ''; return; }
-  try { out.value = encode(toPrefab(state.root, true)); setStatus('outStatus', ''); }
+  try { out.value = encode(toPrefab(state.root)); setStatus('outStatus', ''); }
   catch (e) { out.value = ''; setStatus('outStatus', 'Could not build the string: ' + e.message, 'err'); }
 }
+const loadCs = comps => comps.map(c => {
+  if (c.hash === COMPONENT.PhysicalMaterialPart) return { name: 'PhysicalMaterialPart', data: {}, version: c.version };
+  const k = readComponent(c);
+  return k ? { name: k.name, data: k.data, version: c.version } : { hash: c.hash, version: c.version, bits: c.bits };
+});
 function fromPrefab(p) {
   const name = HASH2NAME[p.hash];
   if (!name) throw new Error(`Prefab ${p.hash} isn't in this editor's part list`);
   const n = newNode(name);
-  for (const c of p.components) {
-    if (c.hash === COMPONENT.PhysicalMaterialPart) n.material = readMaterial(c);
-    else if (c.hash === COMPONENT.NetworkRigidbody) { n.rigid = readRigidbody(c); if (n.rigid.kinematic) state.kinematic = true; }
-    else n.extra.push(c);
-  }
-  n.extraEntities = p.entities;
-  n.lostChildren = [];
+  n.pos = [...p.position]; n.rot = [...p.rotation]; n.scale = p.scale;
+  const mc = p.components.find(c => c.hash === COMPONENT.PhysicalMaterialPart);
+  if (mc) n.material = readMaterial(mc);
+  n.cs = loadCs(p.components);
+  n.ents = p.entities.map(e => ({ hash: e.hash, alive: e.alive, loaded: true, cs: loadCs(e.components) }));
   const slots = CAT.parts[name].slots;
   for (const ch of p.children) {
     const s = slots.find(x => x.hash === ch.parentHash && !n.children[x.key]);
@@ -947,7 +1185,6 @@ function fromPrefab(p) {
 function loadString(str) {
   try {
     const p = decode(str);
-    state.kinematic = false;
     state.root = fromPrefab(p); state.sel = state.root.id; state.selSlot = null;
     $('rootSel').value = state.root.part;
     render(); fit();
@@ -1030,7 +1267,7 @@ $('saveBtn').onclick = async () => {
 // ---------------------------------------------------------------- wiring
 function render() { renderTree(); renderSide(); rebuild3D(); updateString(); }
 function setRoot(name) {
-  state.root = newNode(name); state.sel = state.root.id; state.selSlot = null; state.kinematic = false;
+  state.root = newNode(name); state.sel = state.root.id; state.selSlot = null;
   render(); fit();
 }
 $('fitBtn').onclick = fit;
@@ -1131,7 +1368,7 @@ const galCache = {}, galQueue = [];
 function treeFromPrefab(p) {
   const name = HASH2NAME[p.hash];
   if (!name) return null;
-  const n = { id: -1, part: name, material: null, children: {} };
+  const n = { id: -1, part: name, material: null, children: {}, pos: p.position, rot: p.rotation, scale: p.scale };
   const mc = p.components.find(c => c.hash === COMPONENT.PhysicalMaterialPart);
   if (mc) { try { n.material = readMaterial(mc); } catch {} }
   for (const ch of p.children) {
@@ -1148,9 +1385,7 @@ function assemble(node, world, group) {
   for (const s of CAT.parts[node.part].slots) {
     const child = node.children[s.key];
     if (!child) continue;
-    const sw = world.clone().multiply(M4(s.m));
-    const ins = compatible(s.name, child.part) || CAT.parts[child.part].inserts[0];
-    assemble(child, ins ? sw.clone().multiply(M4(ins.m).invert()) : sw, group);
+    assemble(child, childWorld(world, s, child), group);
   }
 }
 function drawWeapon(str) {
@@ -1158,7 +1393,7 @@ function drawWeapon(str) {
   const root = treeFromPrefab(decode(str));
   if (!root) throw new Error('unknown part');
   const g = new THREE.Group();
-  assemble(root, new THREE.Matrix4(), g);
+  assemble(root, new THREE.Matrix4().compose(new THREE.Vector3(), new THREE.Quaternion(...root.rot).normalize(), new THREE.Vector3().setScalar(root.scale || 1)), g);
   g.updateMatrixWorld(true);
   const box = new THREE.Box3();
   g.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
@@ -1264,7 +1499,7 @@ async function boot() {
   setStatus('outStatus', 'Loading textures\u2026');
   await Promise.all((CAT.textures || []).map(loadImage));
   setStatus('outStatus', '');
-  for (const [n, p] of Object.entries(CAT.parts)) HASH2NAME[p.hash] = n;
+  for (const [n, p] of Object.entries(CAT.parts)) { HASH2NAME[p.hash] = n; if (p.nomodel && !NOMODEL) NOMODEL = n; }
   const sel = $('rootSel');
   const groups = {};
   for (const n of Object.keys(CAT.parts)) (groups[category(n)] ||= []).push(n);
