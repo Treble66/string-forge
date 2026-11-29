@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Build A Township Tale spawn-string weapons visually: pick parts, fill slots, choose materials, see it in 3D and copy the string.">
+<meta name="description" content="Build A Township Tale spawn-string weapons visually: pick parts, fill slots, choose materials, see it in 3D, copy the string and share it in the gallery.">
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,-apple-system,"Segoe UI",sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
 <title>String Forge</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -114,8 +114,26 @@ button:disabled { opacity: .5; cursor: default; }
 .tabs button { padding: 5px 10px; font-size: 12px; }
 .tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .mono { font-family: var(--mono); font-size: 12px; }
+header nav { margin-left: auto; }
+.app.mode-gallery #tree, .app.mode-gallery #stageWrap, .app.mode-gallery #side, .app.mode-gallery #out { display: none; }
+#gallery { grid-column: 1 / -1; grid-row: 2 / 4; }
+.gbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.gbar input[type=search] { flex: 1; min-width: 160px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.card { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.card .pic { aspect-ratio: 4 / 3; width: 100%; background: var(--stage); object-fit: contain; display: block; }
+.card .body { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.card h3 { font-family: var(--display); font-weight: 400; font-size: 17px; margin: 0; overflow-wrap: anywhere; }
+.card .by { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.card .by img { width: 18px; height: 18px; border-radius: 50%; }
+.card .desc { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.card .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
+.card .acts button, .card .acts a { font-size: 12px; padding: 5px 9px; }
+.card .acts a { color: var(--ink); border: 1px solid var(--line); border-radius: 7px; text-decoration: none; }
+.likes { font-variant-numeric: tabular-nums; }
 @media (max-width: 980px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 56vh auto auto auto; grid-template-areas: "head" "stage" "side" "tree" "out"; }
+  #gallery { grid-row: 2 / 6; }
   #stageWrap { min-height: 320px; }
   .outrow { grid-template-columns: minmax(0, 1fr); }
   .outbtns { flex-direction: row; flex-wrap: wrap; }
@@ -129,7 +147,26 @@ button:disabled { opacity: .5; cursor: default; }
   <header>
     <h1>String Forge</h1>
     <p>Build a weapon from A Township Tale's parts, see it in 3D, and copy the spawn string.</p>
+    <nav class="tabs" aria-label="View">
+      <button id="tabEditor" aria-pressed="true">Editor</button>
+      <button id="tabGallery" aria-pressed="false">Gallery</button>
+    </nav>
   </header>
+
+  <section class="panel" id="gallery" aria-label="Gallery" hidden>
+    <h2>Gallery</h2>
+    <div class="gbar">
+      <input type="search" id="gSearch" placeholder="Search names, makers and descriptions">
+      <select id="gSort" aria-label="Sort">
+        <option value="new">Newest</option>
+        <option value="likes">Most liked</option>
+      </select>
+      <button id="gRefresh">Refresh</button>
+      <a id="gPostLink" class="note" href="#" target="_blank" rel="noopener" hidden>How posting works</a>
+    </div>
+    <div class="status" id="gStatus"></div>
+    <div class="cards" id="gCards"></div>
+  </section>
 
   <section class="panel" id="tree" aria-label="Weapon parts">
     <h2>Weapon</h2>
@@ -172,12 +209,13 @@ button:disabled { opacity: .5; cursor: default; }
       <div class="outbtns">
         <button class="primary" id="copyBtn">Copy string</button>
         <button id="loadBtn">Load pasted string</button>
+        <button id="shareBtn">Share to gallery</button>
       </div>
     </div>
     <div class="status" id="outStatus"></div>
     <div class="note">Paste the string after your server's spawn command. To edit an existing string, paste it into the box above and press <b>Load pasted string</b>.</div>
   </section>
-  <footer class="note" style="grid-column:1/-1">Fan-made tool, not affiliated with Alta. Part models and names come from A Township Tale; the save-string format is as documented by <a href="https://github.com/mdingena/att-string-transcoder" target="_blank" rel="noopener">att-string-transcoder</a> (MIT). Designs you save are stored in this browser.</footer>
+  <footer class="note" style="grid-column:1/-1">Fan-made tool, not affiliated with Alta. Part models and names come from A Township Tale; the save-string format is as documented by <a href="https://github.com/mdingena/att-string-transcoder" target="_blank" rel="noopener">att-string-transcoder</a> (MIT). Designs you save are stored in this browser; gallery posts are GitHub issues in this site's repository.</footer>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -258,52 +296,159 @@ function partGeometry(name) {
   let g;
   if (!e) {
     g = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-    g.userData.groups = null;
+    g.userData.groups = [[0, g.index.count, -1]];
   } else {
     let o = e.off;
-    const q = new Int16Array(BLOB, o, e.verts * 3); o += e.verts * 6;
-    const n = new Int8Array(BLOB, o, e.verts * 3); o += e.verts * 3; o += (4 - (o % 4)) % 4;
-    const gr = new Uint16Array(BLOB, o, e.verts); o += e.verts * 2; o += (4 - (o % 4)) % 4;
+    const al = () => { o += (4 - (o % 4)) % 4; };
+    const q = new Int16Array(BLOB, o, e.verts * 3); o += e.verts * 6; al();
+    const n = new Int8Array(BLOB, o, e.verts * 3); o += e.verts * 3; al();
+    const uv = new Float32Array(BLOB.slice(o, o + e.verts * 8)); o += e.verts * 8; al();
+    const rq = new Uint16Array(BLOB, o, e.verts * 4); o += e.verts * 8; al();
     const idx = e.big ? new Uint32Array(BLOB, o, e.tris * 3) : new Uint16Array(BLOB, o, e.tris * 3);
-    const pos = new Float32Array(e.verts * 3), nrm = new Float32Array(e.verts * 3);
+    const pos = new Float32Array(e.verts * 3), nrm = new Float32Array(e.verts * 3), rect = new Float32Array(e.verts * 4);
     for (let i = 0; i < e.verts; i++) for (let k = 0; k < 3; k++) {
       pos[i * 3 + k] = (q[i * 3 + k] + 32768) / 65535 * e.span[k] + e.lo[k];
       nrm[i * 3 + k] = n[i * 3 + k] / 127;
     }
+    for (let i = 0; i < rect.length; i++) rect[i] = rq[i] / 65535;
     g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('atlasRect', new THREE.BufferAttribute(rect, 4));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
-    g.userData.groups = gr;
+    g.userData.groups = e.groups;
   }
+  g.clearGroups();
+  g.userData.groups.forEach(([start, count], i) => g.addGroup(start, count, i));
+  g.userData.shared = true;
   geoCache[name] = g;
   return g;
 }
 
-function colouredMesh(node, selected) {
-  const g = partGeometry(node.part).clone();
-  const gr = geoCache[node.part].userData.groups;
-  const nv = g.attributes.position.count;
-  const col = new Float32Array(nv * 3);
-  const chosen = node.material ? matName(node.material) : null;
-  const ck = chosen ? MAT_KIND[chosen] : null;
-  const tint = chosen ? new THREE.Color(MAT[ck][chosen]) : null;
-  let metalShare = 0;
-  const partKinds = CAT.parts[node.part].kinds || [];
-  for (let i = 0; i < nv; i++) {
-    let c;
-    const grp = gr ? CAT.groups[gr[i]] : null;
-    if (tint && (!grp || grp.kind === ck || !partKinds.includes(ck))) c = tint;
-    else if (grp) c = new THREE.Color().setRGB(grp.color[0], grp.color[1], grp.color[2]);
-    else c = new THREE.Color(0x9a958a);
-    if (grp && grp.kind === 'metal') metalShare++;
-    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+// ---- materials drawn the way the game does: metals and leathers are greyscale textures run through each material's
+// own colour ramp (from the game files, in matdefs.json); wood handles sample patches of a shared texture sheet.
+let MATDEFS = {};
+const IMG = {}, PIX = {}, texCache = {}, matCache = {};
+const loadImage = f => new Promise(res => { const im = new Image(); im.onload = () => { IMG[f] = im; res(); }; im.onerror = () => res(); im.src = 'textures/' + f; });
+function pixels(f) {
+  if (PIX[f]) return PIX[f];
+  const im = IMG[f]; if (!im) return null;
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+  return (PIX[f] = x.getImageData(0, 0, c.width, c.height));
+}
+function tex(f, st, opts = {}) {
+  const key = f + '|' + st.join(',') + '|' + (opts.noMip ? 1 : 0) + '|' + (opts.linear ? 1 : 0);
+  if (texCache[key]) return texCache[key];
+  if (!IMG[f]) return null;
+  const t = new THREE.Texture(IMG[f]);
+  finishTex(t, st, opts);
+  return (texCache[key] = t);
+}
+function finishTex(t, st, opts = {}) {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(st[0], st[1]); t.offset.set(st[2], st[3]);
+  if (!opts.linear) t.encoding = THREE.sRGBEncoding;
+  if (opts.noMip) { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; }
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+}
+// greyscale texture -> colour ramp. stops: [[pos, [r,g,b]], ...] (sRGB colours as stored by the game); channel 0 = red, 1 = green
+function rampTex(f, st, stops, channel) {
+  const key = 'ramp|' + f + '|' + st.join(',') + '|' + JSON.stringify(stops) + '|' + channel;
+  if (texCache[key]) return texCache[key];
+  const src = pixels(f); if (!src) return null;
+  const lut = new Uint8ClampedArray(256 * 3);
+  const toS = v => Math.round(255 * Math.min(1, Math.max(0, v)));   // the game stores these colours as sRGB already
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    let k = 0; while (k < stops.length - 2 && t > stops[k + 1][0]) k++;
+    const [p0, c0] = stops[k], [p1, c1] = stops[k + 1];
+    const f2 = Math.min(1, Math.max(0, (t - p0) / Math.max(1e-6, p1 - p0)));
+    for (let j = 0; j < 3; j++) lut[i * 3 + j] = toS(c0[j] + (c1[j] - c0[j]) * f2);
   }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const metal = metalShare > nv / 2;
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: metal ? 0.55 : 0.05, roughness: metal ? 0.42 : 0.8,
-    emissive: selected ? new THREE.Color(0x553300) : new THREE.Color(0x000000) });
-  const mesh = new THREE.Mesh(g, m);
+  const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+  const x = c.getContext('2d'); const out = x.createImageData(src.width, src.height);
+  const d = src.data, o = out.data;
+  for (let i = 0; i < d.length; i += 4) { const v = d[i + channel] * 3; o[i] = lut[v]; o[i + 1] = lut[v + 1]; o[i + 2] = lut[v + 2]; o[i + 3] = d[i + 3]; }
+  x.putImageData(out, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  finishTex(t, st);
+  return (texCache[key] = t);
+}
+const hex3 = h => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };   // THREE.Color from hex is linear in r128 when ColorManagement is off: fine as a tint
+function makeMaterial(gid, chosen, selected, partKinds) {
+  const key = gid + '|' + (chosen || '') + '|' + (selected ? 1 : 0) + '|' + partKinds.join(',');
+  if (matCache[key]) return matCache[key];
+  const G = gid >= 0 ? CAT.groups[gid] : { type: 'flat', kind: 'other', color: [0.6, 0.6, 0.6] };
+  const st = G.st || [1, 1, 0, 0];
+  const def = chosen ? MATDEFS[chosen] : null;
+  const ck = chosen ? MAT_KIND[chosen] : null;
+  const mismatch = chosen && !partKinds.includes(ck);   // "allow any material" on a part that doesn't have that kind: tint all of it
+  const p = { metalness: 0.05, roughness: 0.75 };
+  let m;
+  if (G.type === 'metal') {
+    const d = def && def.type === 'metal' && (ck === 'metal') ? def : { a: G.a, b: G.b };
+    p.map = rampTex(G.tex, st, [[0, d.a], [1, d.b]], 1);
+    p.metalness = 0.6; p.roughness = 0.35;
+  } else if (G.type === 'ramp3') {
+    const d = def && def.type === 'ramp3' && ck === G.kind ? def : G;
+    p.map = rampTex(G.tex, st, [[0, d.c0], [d.pos, d.c1], [1, d.c2]], 0);
+    p.roughness = 0.6;
+  } else if (G.type === 'ramp') {
+    const d = def && def.type === 'ramp' && ck === G.kind ? def : G;
+    p.map = rampTex(G.tex, st, [[0, d.a], [1, d.b]], 0);
+    if (G.normal) { p.normalMap = tex(G.normal, st, { linear: true }); }
+    if (G.cut) { p.alphaTest = 0.5; p.side = THREE.DoubleSide; }
+  } else if (G.type === 'atlas') {
+    p.map = tex(G.tex, st, { noMip: true });
+    if (G.cut) { p.alphaTest = 0.5; p.side = THREE.DoubleSide; }
+  } else if (G.type === 'tex') {
+    if (G.tex) p.map = tex(G.tex, st);
+    p.color = new THREE.Color().setRGB(...G.color).convertSRGBToLinear();
+    if (G.normal) p.normalMap = tex(G.normal, st, { linear: true });
+    if (G.cut) { p.alphaTest = 0.5; p.side = THREE.DoubleSide; }
+    p.metalness = Math.min(0.7, G.metal || 0); p.roughness = 1 - 0.6 * (G.gloss || 0);
+  } else {
+    p.color = new THREE.Color().setRGB(...(G.color || [0.6, 0.6, 0.6])).convertSRGBToLinear();
+  }
+  // woods: tint the grain toward the chosen wood; anything else picked with "allow any material": tint it all
+  const tintHex = chosen && (mismatch || (ck === 'wood' && G.kind === 'wood')) ? (ck === 'wood' ? null : MAT[ck][chosen]) : null;
+  if (chosen && ck === 'wood' && G.kind === 'wood') {
+    const c = hex3(MAT.wood[chosen]), oak = hex3(MAT.wood.Oak);
+    p.color = new THREE.Color().setRGB(...c.map((v, i) => Math.min(2, v / Math.max(0.05, oak[i]))));
+  } else if (tintHex && G.type !== 'metal') {
+    p.color = new THREE.Color(tintHex);
+  } else if (mismatch && G.type === 'metal') {
+    p.map = rampTex(G.tex, st, [[0, hex3(MAT[ck][chosen]).map(v => v * 0.45)], [1, hex3(MAT[ck][chosen])]], 1);
+  }
+  if (selected) p.emissive = new THREE.Color(0x3a2200);
+  m = new THREE.MeshStandardMaterial(p);
+  if (G.type === 'atlas') {
+    // each vertex carries the rectangle of its patch on the texture sheet; the patch tiles within that rectangle
+    m.onBeforeCompile = sh => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 atlasRect;\nvarying vec4 vAtlasRect;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAtlasRect = atlasRect;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vAtlasRect;')
+        .replace('#include <map_fragment>', `#ifdef USE_MAP
+  vec4 texelColor = texture2D(map, vAtlasRect.xy + fract(vUv) * vAtlasRect.zw);
+  texelColor = mapTexelToLinear(texelColor);
+  diffuseColor *= texelColor;
+#endif`);
+    };
+    m.customProgramCacheKey = () => 'atlas';
+  }
+  m.userData.cached = true;
+  return (matCache[key] = m);
+}
+
+function colouredMesh(node, selected) {
+  const g = partGeometry(node.part);
+  const chosen = node.material ? matName(node.material) : null;
+  const kinds = CAT.parts[node.part].kinds || [];
+  const mats = g.userData.groups.map(([, , gid]) => makeMaterial(gid, chosen, selected, kinds));
+  const mesh = new THREE.Mesh(g, mats);
   mesh.userData.nodeId = node.id;
   return mesh;
 }
@@ -335,7 +480,7 @@ function paintMarkers() {
 
 function rebuild3D() {
   scene.remove(built);
-  built.traverse(o => { if (o.isMesh && o.geometry !== slotGeo) o.geometry.dispose(); });
+  built.traverse(o => { if (o.isMesh && o.geometry !== slotGeo && !o.geometry.userData.shared) o.geometry.dispose(); });
   built = new THREE.Group();
   slotMarkers = [];
   if (state.root) place(state.root, new THREE.Matrix4());
@@ -405,7 +550,7 @@ function drawThumb(name) {
   thumbCam.position.set(0.25, 0.2, 1).normalize().multiplyScalar(r / Math.tan(THREE.MathUtils.degToRad(15)) * 0.92);
   thumbCam.lookAt(0, 0, 0); thumbCam.near = r / 50; thumbCam.far = r * 50; thumbCam.updateProjectionMatrix();
   thumbR.render(thumbScene, thumbCam);
-  thumbScene.remove(g); mesh.geometry.dispose(); mesh.material.dispose();
+  thumbScene.remove(g);
   return thumbCanvas.toDataURL('image/png');
 }
 function thumbTick() {
@@ -425,6 +570,7 @@ function resize() {
 }
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 function loop() {
+  if (!canvas.clientWidth) { thumbTick(); galleryTick(); requestAnimationFrame(loop); return; }
   resize();
   if (spin && !reduceMotion) { built.rotation.y += 0.006; built.updateMatrixWorld(true); }
   thumbTick();
@@ -901,9 +1047,223 @@ $('copyBtn').onclick = async () => {
 };
 $('loadBtn').onclick = () => loadString($('string').value);
 
+// ================================================================ gallery (GitHub Issues)
+// Posts are issues titled "[Forge] <name>" created through .github/ISSUE_TEMPLATE/creation.yml. The page finds its repo
+// from its own address (<owner>.github.io/<repo>/) or from <meta name="forge-repo" content="owner/repo">.
+const REPO = (() => {
+  const meta = document.querySelector('meta[name="forge-repo"]')?.content;
+  if (meta && meta.includes('/')) { const [o, r] = meta.split('/'); return { owner: o, repo: r }; }
+  const h = location.hostname;
+  if (h.endsWith('.github.io')) {
+    const owner = h.slice(0, -'.github.io'.length);
+    const first = location.pathname.split('/').filter(Boolean)[0];
+    return { owner, repo: first && !first.includes('.') ? first : h };
+  }
+  return null;
+})();
+const TITLE_PREFIX = '[Forge] ';
+const MAX_URL = 7600;
+
+function shareToGallery() {
+  const str = $('string').value.trim();
+  if (!str) { setStatus('outStatus', 'Build something first.', 'err'); return; }
+  if (!REPO) { setStatus('outStatus', 'Sharing works on the website version of String Forge (the GitHub page).', 'err'); return; }
+  const name = ($('saveName').value.trim() || (state.root ? pretty(state.root.part) : 'My weapon')).slice(0, 80);
+  const base = `https://github.com/${REPO.owner}/${REPO.repo}/issues/new?template=creation.yml`;
+  let url = `${base}&title=${encodeURIComponent(TITLE_PREFIX + name)}&name=${encodeURIComponent(name)}&string=${encodeURIComponent(str)}`;
+  let copied = false;
+  if (url.length > MAX_URL) {
+    url = `${base}&title=${encodeURIComponent(TITLE_PREFIX + name)}&name=${encodeURIComponent(name)}`;
+    copied = true;
+    navigator.clipboard?.writeText(str).catch(() => {});
+  }
+  const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove();
+  setStatus('outStatus', copied
+    ? 'This weapon\u2019s string is too long for the form link, so it has been copied: paste it into the "Spawn string" box on GitHub, then press Submit.'
+    : 'GitHub opened in a new tab with your weapon filled in. Add a description if you like, then press Submit. It shows in the gallery straight away.', 'ok');
+}
+$('shareBtn').onclick = shareToGallery;
+
+// ---- reading posts
+function section(body, heading) {
+  const re = new RegExp('###\\s*' + heading + '\\s*\\n([\\s\\S]*?)(?=\\n###\\s|$)', 'i');
+  const m = (body || '').match(re);
+  if (!m) return '';
+  const t = m[1].replace(/```[a-z]*\n?/gi, '').trim();
+  return t === '_No response_' ? '' : t;
+}
+function parsePost(issue) {
+  const body = issue.body || '';
+  let str = section(body, 'Spawn string');
+  if (!str) { const m = body.match(/\d+,\d+,[\d,|\s]+/); str = m ? m[0] : ''; }
+  str = str.replace(/[^0-9,|]/g, '');
+  return {
+    id: issue.number, url: issue.html_url,
+    name: section(body, 'Weapon name') || issue.title.slice(TITLE_PREFIX.length) || 'Untitled',
+    desc: section(body, 'Description'),
+    string: str,
+    by: issue.user?.login || '?', avatar: issue.user?.avatar_url || '',
+    created: issue.created_at, likes: issue.reactions?.['+1'] || 0,
+  };
+}
+let posts = null;
+async function loadPosts(force = false) {
+  if (!REPO) return [];
+  const key = 'forge.posts.' + REPO.owner + '/' + REPO.repo;
+  if (!force) { try { const c = JSON.parse(sessionStorage.getItem(key) || 'null'); if (c && Date.now() - c.t < 5 * 60e3) return c.posts; } catch {} }
+  const out = [];
+  for (let page = 1; page <= 5; page++) {
+    const r = await fetch(`https://api.github.com/repos/${REPO.owner}/${REPO.repo}/issues?state=open&per_page=100&page=${page}`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (r.status === 403 || r.status === 429) throw new Error('GitHub is limiting how often this browser can load the gallery. Try again in a few minutes.');
+    if (!r.ok) throw new Error('GitHub answered ' + r.status + '. Check that Issues are turned on for the repository.');
+    const list = await r.json();
+    for (const it of list) if (!it.pull_request && (it.title || '').startsWith(TITLE_PREFIX)) out.push(parsePost(it));
+    if (list.length < 100) break;
+  }
+  try { sessionStorage.setItem(key, JSON.stringify({ t: Date.now(), posts: out })); } catch {}
+  return out;
+}
+
+// ---- weapon pictures for the cards, drawn from each post's string
+const galCanvas = document.createElement('canvas'); galCanvas.width = 480; galCanvas.height = 360;
+let galR = null;
+const galCache = {}, galQueue = [];
+function treeFromPrefab(p) {
+  const name = HASH2NAME[p.hash];
+  if (!name) return null;
+  const n = { id: -1, part: name, material: null, children: {} };
+  const mc = p.components.find(c => c.hash === COMPONENT.PhysicalMaterialPart);
+  if (mc) { try { n.material = readMaterial(mc); } catch {} }
+  for (const ch of p.children) {
+    const s = CAT.parts[name].slots.find(x => x.hash === ch.parentHash && !n.children[x.key]);
+    const c = s && treeFromPrefab(ch.prefab);
+    if (c) n.children[s.key] = c;
+  }
+  return n;
+}
+function assemble(node, world, group) {
+  const mesh = colouredMesh(node, false);
+  mesh.matrixAutoUpdate = false; mesh.matrix.copy(world);
+  group.add(mesh);
+  for (const s of CAT.parts[node.part].slots) {
+    const child = node.children[s.key];
+    if (!child) continue;
+    const sw = world.clone().multiply(M4(s.m));
+    const ins = compatible(s.name, child.part) || CAT.parts[child.part].inserts[0];
+    assemble(child, ins ? sw.clone().multiply(M4(ins.m).invert()) : sw, group);
+  }
+}
+function drawWeapon(str) {
+  if (!galR) { galR = new THREE.WebGLRenderer({ canvas: galCanvas, antialias: true, alpha: true, preserveDrawingBuffer: true }); galR.outputEncoding = THREE.sRGBEncoding; galR.setClearColor(0x000000, 0); }
+  const root = treeFromPrefab(decode(str));
+  if (!root) throw new Error('unknown part');
+  const g = new THREE.Group();
+  assemble(root, new THREE.Matrix4(), g);
+  g.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  g.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
+  const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const holder = new THREE.Group(); holder.add(g); g.position.copy(c).negate();
+  if (size.y >= size.x && size.y >= size.z) holder.rotation.z = -Math.PI / 5;
+  thumbScene.add(holder);
+  const r = Math.max(0.02, size.length() / 2);
+  const cam = new THREE.PerspectiveCamera(30, 4 / 3, r / 50, r * 50);
+  cam.position.set(0.3, 0.2, 1).normalize().multiplyScalar(r / Math.tan(THREE.MathUtils.degToRad(15)) * 0.95);
+  cam.lookAt(0, 0, 0);
+  galR.render(thumbScene, cam);
+  thumbScene.remove(holder);
+
+  return galCanvas.toDataURL('image/png');
+}
+function galleryTick() {
+  for (let n = 0; n < 2 && galQueue.length; n++) {
+    const { str, img } = galQueue.shift();
+    if (!(str in galCache)) { try { galCache[str] = drawWeapon(str); } catch { galCache[str] = ''; } }
+    if (galCache[str]) img.src = galCache[str]; else img.alt = 'Preview unavailable';
+  }
+}
+function renderCards() {
+  const box = $('gCards'); box.textContent = '';
+  if (!posts) return;
+  const q = $('gSearch').value.trim().toLowerCase();
+  let list = posts.filter(p => !q || (p.name + ' ' + p.by + ' ' + p.desc).toLowerCase().includes(q));
+  list = list.sort($('gSort').value === 'likes' ? (a, b) => b.likes - a.likes || b.created.localeCompare(a.created) : (a, b) => b.created.localeCompare(a.created));
+  if (!list.length) {
+    const p = document.createElement('p'); p.className = 'note';
+    p.textContent = posts.length ? 'No posts match that search.' : 'Nothing posted yet. Build a weapon in the editor and press "Share to gallery" to be the first.';
+    box.append(p); return;
+  }
+  for (const p of list) {
+    const card = document.createElement('article'); card.className = 'card';
+    const img = document.createElement('img'); img.className = 'pic'; img.alt = 'Preview of ' + p.name;
+    if (p.string) galQueue.push({ str: p.string, img });
+    const body = document.createElement('div'); body.className = 'body';
+    const h = document.createElement('h3'); h.textContent = p.name;
+    const by = document.createElement('div'); by.className = 'by';
+    if (p.avatar.startsWith('https://')) { const av = document.createElement('img'); av.src = p.avatar + '&s=36'; av.alt = ''; by.append(av); }
+    const who = document.createElement('span'); who.textContent = `${p.by} · ${new Date(p.created).toLocaleDateString()}`;
+    const likes = document.createElement('span'); likes.className = 'likes'; likes.textContent = p.likes ? ` · \u{1F44D} ${p.likes}` : '';
+    by.append(who, likes);
+    body.append(h, by);
+    if (p.desc) { const d = document.createElement('div'); d.className = 'desc'; d.textContent = p.desc; body.append(d); }
+    const acts = document.createElement('div'); acts.className = 'acts';
+    const open = document.createElement('button'); open.className = 'primary'; open.textContent = 'Open in editor';
+    open.onclick = () => { setView('editor'); $('string').value = p.string; loadString(p.string); $('saveName').value = p.name; };
+    const copy = document.createElement('button'); copy.textContent = 'Copy string';
+    copy.onclick = async () => { try { await navigator.clipboard.writeText(p.string); copy.textContent = 'Copied'; } catch { copy.textContent = 'Copy failed'; } setTimeout(() => copy.textContent = 'Copy string', 1500); };
+    const gh = document.createElement('a'); gh.href = p.url.startsWith('https://github.com/') ? p.url : '#'; gh.target = '_blank'; gh.rel = 'noopener'; gh.textContent = 'Like or comment';
+    if (!p.string) { open.disabled = true; copy.disabled = true; }
+    acts.append(open, copy, gh);
+    body.append(acts);
+    card.append(img, body);
+    box.append(card);
+  }
+}
+async function showGallery(force = false) {
+  if (!REPO) {
+    setStatus('gStatus', 'The gallery lives on the website version of String Forge (its GitHub page). This copy can still build, copy and save weapons.', '');
+    return;
+  }
+  const link = $('gPostLink'); link.hidden = false; link.href = `https://github.com/${REPO.owner}/${REPO.repo}/issues`;
+  link.textContent = 'All posts on GitHub';
+  setStatus('gStatus', 'Loading posts\u2026');
+  try {
+    posts = await loadPosts(force);
+    setStatus('gStatus', `${posts.length} weapon${posts.length === 1 ? '' : 's'} posted. To add yours, build it in the editor and press "Share to gallery" (needs a free GitHub account).`);
+    renderCards();
+  } catch (e) { setStatus('gStatus', 'The gallery didn\u2019t load: ' + e.message, 'err'); }
+}
+$('gSearch').oninput = renderCards;
+$('gSort').onchange = renderCards;
+$('gRefresh').onclick = () => showGallery(true);
+function setView(v) {
+  const g = v === 'gallery';
+  document.querySelector('.app').classList.toggle('mode-gallery', g);
+  $('gallery').hidden = !g;
+  $('tabEditor').setAttribute('aria-pressed', String(!g));
+  $('tabGallery').setAttribute('aria-pressed', String(g));
+  if (g && location.hash !== '#gallery') history.replaceState(null, '', '#gallery');
+  if (!g && location.hash === '#gallery') history.replaceState(null, '', location.pathname + location.search);
+  if (g) showGallery();
+}
+$('tabEditor').onclick = () => setView('editor');
+$('tabGallery').onclick = () => setView('gallery');
+window.addEventListener('hashchange', () => setView(location.hash === '#gallery' ? 'gallery' : 'editor'));
+
 async function boot() {
   const [c, b] = await Promise.all([fetch('catalog.json').then(r => r.json()), fetch('models.b64.txt').then(r => r.text()).then(t => { const bin = atob(t.trim()); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; })]);
   CAT = c; BLOB = b;
+  try { MATDEFS = await fetch('matdefs.json').then(r => r.json()); } catch { MATDEFS = {}; }
+  // the swatches in lists use the middle of each material's real colour ramp
+  const toHex = a => '#' + a.map(v => Math.round(255 * Math.min(1, v)).toString(16).padStart(2, '0')).join('');
+  for (const [n, d] of Object.entries(MATDEFS)) {
+    const k = MAT_KIND[n]; if (!k) continue;
+    const mid = d.type === 'metal' ? d.a.map((v, i) => (v + 2 * d.b[i]) / 3) : d.type === 'ramp3' ? d.c1 : d.b;
+    MAT[k][n] = toHex(mid);
+  }
+  setStatus('outStatus', 'Loading textures\u2026');
+  await Promise.all((CAT.textures || []).map(loadImage));
+  setStatus('outStatus', '');
   for (const [n, p] of Object.entries(CAT.parts)) HASH2NAME[p.hash] = n;
   const sel = $('rootSel');
   const groups = {};
@@ -927,6 +1287,7 @@ async function boot() {
   state.root = r; state.sel = r.id; sel.value = 'Handle_Short';
   render(); fit();
   requestAnimationFrame(loop);
+  if (location.hash === '#gallery') setView('gallery');
   renderSaved();
   // private saved designs, if this viewer has them
   try {
