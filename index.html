@@ -318,9 +318,31 @@ let built = new THREE.Group(); scene.add(built);
 const geoCache = {};
 let showSlots = true, spin = false;
 
+// models of most non-weapon things live in chunk files, fetched the first time one of their parts is shown
+const CHUNKS = {}, chunkLoading = {};
+const chunkReady = e => !e || e.chunk == null || CHUNKS[e.chunk] !== undefined;
+function loadChunk(i) {
+  if (chunkLoading[i]) return chunkLoading[i];
+  return (chunkLoading[i] = (async () => {
+    try {
+      await Promise.all((CAT.chunkTextures?.[i] || []).map(loadImage));
+      const t = await fetch(`models/chunk${i}.b64.txt`).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); });
+      const bin = atob(t.trim()); const u = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+      CHUNKS[i] = u.buffer;
+    } catch { CHUNKS[i] = null; }
+    for (const n of Object.keys(geoCache)) if (CAT.parts[n]?.mesh?.chunk === i) delete geoCache[n];
+    rebuild3D();
+  })());
+}
 function partGeometry(name) {
   if (geoCache[name]) return geoCache[name];
-  const e = CAT.parts[name].mesh;
+  let e = CAT.parts[name].mesh;
+  if (e && e.chunk != null) {
+    if (CHUNKS[e.chunk] === undefined) { loadChunk(e.chunk); e = null; var temp = true; }
+    else if (CHUNKS[e.chunk] === null) e = null;
+  }
+  const BUF = e && e.chunk != null ? CHUNKS[e.chunk] : BLOB;
   let g;
   if (!e) {
     g = new THREE.BoxGeometry(0.05, 0.05, 0.05);
@@ -328,11 +350,11 @@ function partGeometry(name) {
   } else {
     let o = e.off;
     const al = () => { o += (4 - (o % 4)) % 4; };
-    const q = new Int16Array(BLOB, o, e.verts * 3); o += e.verts * 6; al();
-    const n = new Int8Array(BLOB, o, e.verts * 3); o += e.verts * 3; al();
-    const uv = new Float32Array(BLOB.slice(o, o + e.verts * 8)); o += e.verts * 8; al();
-    const rq = new Uint16Array(BLOB, o, e.verts * 4); o += e.verts * 8; al();
-    const idx = e.big ? new Uint32Array(BLOB, o, e.tris * 3) : new Uint16Array(BLOB, o, e.tris * 3);
+    const q = new Int16Array(BUF, o, e.verts * 3); o += e.verts * 6; al();
+    const n = new Int8Array(BUF, o, e.verts * 3); o += e.verts * 3; al();
+    const uv = new Float32Array(BUF.slice(o, o + e.verts * 8)); o += e.verts * 8; al();
+    const rq = new Uint16Array(BUF, o, e.verts * 4); o += e.verts * 8; al();
+    const idx = e.big ? new Uint32Array(BUF, o, e.tris * 3) : new Uint16Array(BUF, o, e.tris * 3);
     const pos = new Float32Array(e.verts * 3), nrm = new Float32Array(e.verts * 3), rect = new Float32Array(e.verts * 4);
     for (let i = 0; i < e.verts; i++) for (let k = 0; k < 3; k++) {
       pos[i * 3 + k] = (q[i * 3 + k] + 32768) / 65535 * e.span[k] + e.lo[k];
@@ -350,6 +372,7 @@ function partGeometry(name) {
   g.clearGroups();
   g.userData.groups.forEach(([start, count], i) => g.addGroup(start, count, i));
   g.userData.shared = true;
+  if (temp) { g.userData.shared = false; return g; }   // a stand-in box until the model arrives
   geoCache[name] = g;
   return g;
 }
@@ -591,6 +614,8 @@ function drawThumb(name) {
 function thumbTick() {
   for (let n = 0; n < 4 && thumbQueue.length; n++) {
     const name = thumbQueue.shift();
+    const e = name !== '__box' && CAT.parts[name]?.mesh;
+    if (!chunkReady(e)) { loadChunk(e.chunk).then(() => { if (!thumbQueue.includes(name)) thumbQueue.push(name); }); continue; }
     try { thumbCache[name] = drawThumb(name); } catch { thumbCache[name] = ''; }
     for (const img of thumbWaiting[name] || []) if (thumbCache[name]) img.src = thumbCache[name];
     delete thumbWaiting[name];
