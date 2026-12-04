@@ -277,6 +277,7 @@ function compatible(slotName, part) {
 function category(n) {
   const l = n.toLowerCase();
   const p = CAT.parts[n];
+  if (p && p.modded) return 'Modded';
   if (p && p.nomodel) {
     if (/stew|soup|cooked|ripe|burnt|meat|apple|berry|carrot|potato|onion|garlic|pumpkin|mushroom|egg|bread|dough|fruit|drumstick|leg_|food|recipe|fish|salt|sugar|flour|seed|flower|plant|gourd/.test(l)) return 'Food & plants';
     if (/spawner|spawn_|population|trial|phantom|wyrm|turabada|babu|spriggull|dummy|creature|wolf|bear|crab|golem|wisp/.test(l)) return 'Creatures & spawners';
@@ -297,7 +298,7 @@ function category(n) {
   if (l.includes('bag') || l.includes('pouch') || l.includes('attachment')) return 'Bags';
   return 'Other';
 }
-const CATS = ['Handles & rods', 'Blades', 'Guards', 'Pommels', 'Edges', 'Heads & spikes', 'Shields', 'Craft pieces', 'Bows & arrows', 'Bags', 'Other',
+const CATS = ['Modded', 'Handles & rods', 'Blades', 'Guards', 'Pommels', 'Edges', 'Heads & spikes', 'Shields', 'Craft pieces', 'Bows & arrows', 'Bags', 'Other',
   'Tools & items', 'Food & plants', 'World & building', 'Creatures & spawners', 'Logic, effects & tests'];
 
 // ---------------------------------------------------------------- 3D
@@ -1010,6 +1011,7 @@ function renderSide() {
     const p = document.createElement('p'); p.className = 'note'; p.textContent = 'This part’s material can’t normally be set by string. Tick "Allow any material on any part" to set one anyway.'; side.append(p);
   }
   if (info.nomodel) { const p = document.createElement('p'); p.className = 'note'; p.textContent = 'No 3D model for this one yet, so it shows as a box. Its string is still exact.'; side.append(p); }
+  if (info.modded) { const p = document.createElement('p'); p.className = 'note'; p.textContent = info.note || `From the ${info.modded} mod: it only spawns on servers running it.`; side.append(p); }
   if (!f.parent && info.savables.includes('NetworkRigidbody')) {
     const c = document.createElement('label'); c.className = 'check';
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'kinCb';
