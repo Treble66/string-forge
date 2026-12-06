@@ -194,6 +194,8 @@ input[type=number] { font: inherit; color: var(--ink); background: var(--bg); bo
     <div class="label" style="margin-top:6px">Rules</div>
     <label class="check"><input type="checkbox" id="ignoreFitCb"> Ignore slot compatibility</label>
     <label class="check"><input type="checkbox" id="anyMatCb"> Allow any material on any part</label>
+    <label class="check"><input type="checkbox" id="moddedCb"> Show modded items</label>
+    <div class="note" id="moddedNote" hidden>Parts and metals from mods (TalesUntold): they only work on servers running the mod.</div>
     <div class="note" id="rulesNote" hidden>The game may refuse or misplace combinations it doesn't normally allow.</div>
     <div class="label" style="margin-top:6px">Saved designs</div>
     <div class="inline">
@@ -254,11 +256,18 @@ const MAT = {
 };
 const MAT_KIND = {}; for (const [k, m] of Object.entries(MAT)) for (const n of Object.keys(m)) MAT_KIND[n] = k;
 const MAT_LABEL = { metal: 'Metals', wood: 'Woods', leather: 'Leathers', fabric: 'Rope & cloth' };
-const matName = h => Object.keys(MATERIALS).find(k => MATERIALS[k] === h);
+// materials from mods (modded.json): name -> {hash, group, stats...}; shown when "Show modded items" is on
+const MODMATS = {};
+const MATBYHASH = {}; for (const [k, h] of Object.entries(MATERIALS)) MATBYHASH[h] = k;
+const matName = h => MATBYHASH[h];
+const matHash = n => MATERIALS[n] ?? MODMATS[n]?.hash;
+const MOD_LABEL = { metal: 'Modded metals', alloy: 'Modded alloys' };
 
 // ---------------------------------------------------------------- data
 let CAT, BLOB, HASH2NAME = {}, NOMODEL = null;
-const state = { root: null, sel: null, selSlot: null, showAll: false, anyMat: false, filter: '', moreParts: false };
+const state = { root: null, sel: null, selSlot: null, showAll: false, anyMat: false, filter: '', moreParts: false, modded: false };
+try { state.modded = localStorage.getItem('sf-show-modded') === '1'; } catch { }
+const hiddenPart = n => !state.modded && CAT.parts[n]?.modded;
 let uid = 0;
 // cs: the part's settings in string order: {name, data, version} when the editor knows the layout, else {hash, version, bits} kept as loaded.
 // ents: inner pieces of the part (fire, wicks, ...) that carry their own settings: {hash, alive, cs}.
@@ -444,6 +453,7 @@ function makeMaterial(gid, chosen, selected, partKinds) {
     const d = def && def.type === 'metal' && (ck === 'metal') ? def : { a: G.a, b: G.b };
     p.map = rampTex(G.tex, st, [[0, d.a], [1, d.b]], 1);
     p.metalness = 0.6; p.roughness = 0.35;
+    if (d.glow) { p.emissive = new THREE.Color().setRGB(...d.glow); p.emissiveIntensity = 0.8; }
   } else if (G.type === 'ramp3') {
     const d = def && def.type === 'ramp3' && ck === G.kind ? def : G;
     p.map = rampTex(G.tex, st, [[0, d.c0], [d.pos, d.c1], [1, d.c2]], 0);
@@ -497,7 +507,8 @@ function makeMaterial(gid, chosen, selected, partKinds) {
 
 function colouredMesh(node, selected) {
   const g = partGeometry(node.part);
-  const chosen = node.material ? matName(node.material) : null;
+  const defMat = CAT.parts[node.part].defMat;
+  const chosen = node.material ? matName(node.material) : (defMat ? matName(defMat) || null : null);
   const kinds = CAT.parts[node.part].kinds || [];
   const mats = g.userData.groups.map(([, , gid]) => makeMaterial(gid, chosen, selected, kinds));
   const mesh = new THREE.Mesh(g, mats);
@@ -808,9 +819,21 @@ function materialSelect(node) {
     if (!state.anyMat && kinds.length && !kinds.includes(k) && !(node.material && MAT_KIND[matName(node.material)] === k)) continue;
     const og = document.createElement('optgroup'); og.label = MAT_LABEL[k] + (kinds.includes(k) ? '' : ' (not normally on this part)');
     for (const n of Object.keys(list)) {
+      if (MODMATS[n]) continue;                     // mods' metals have their own groups below
       const o = document.createElement('option'); o.value = MATERIALS[n]; o.textContent = pretty(n.replace(/Alloy$/, ' alloy').replace(/([a-z])([A-Z])/g, '$1 $2')); og.append(o);
     }
     sel.append(og);
+  }
+  const cur = node.material ? matName(node.material) : null;
+  if ((state.modded || MODMATS[cur]) && (state.anyMat || !kinds.length || kinds.includes('metal') || MODMATS[cur])) {
+    for (const g of ['metal', 'alloy']) {
+      const og = document.createElement('optgroup'); og.label = MOD_LABEL[g] + ' (TalesUntold)';
+      for (const [n, m] of Object.entries(MODMATS)) {
+        if (m.group !== g || (!state.modded && n !== cur)) continue;
+        const o = document.createElement('option'); o.value = m.hash; o.textContent = m.of ? `${n} (${m.of.join(' + ')})` : n; og.append(o);
+      }
+      if (og.children.length) sel.append(og);
+    }
   }
   sel.value = node.material ? String(node.material) : '';
   sel.onchange = () => { node.material = sel.value ? Number(sel.value) : null; render(); };
@@ -1006,6 +1029,13 @@ function renderSide() {
     const fl = document.createElement('div'); fl.className = 'field';
     const l = document.createElement('label'); l.className = 'label'; l.htmlFor = 'matSel'; l.textContent = 'Material';
     fl.append(l, materialSelect(n)); side.append(fl);
+    const mm = MODMATS[n.material ? matName(n.material) : ''];
+    if (mm) {
+      const p = document.createElement('p'); p.className = 'note'; const s = mm.stats;
+      p.textContent = `${matName(n.material)}${mm.of ? ': ' + mm.of.join(' + ') + ' alloy' : ''} · damage ${s.damage}, durability ${s.durability}, weight ${s.weight}, hardness ${Math.round(s.hardness)}`
+        + (mm.trait ? ` · ${mm.trait}` : '') + ` · from the TalesUntold mod: only on servers running it.`;
+      side.append(p);
+    }
     if (!info.savables.includes('PhysicalMaterialPart')) { const w = document.createElement('p'); w.className = 'note'; w.textContent = 'This part normally has no material setting; the game may ignore it.'; side.append(w); }
   } else {
     const p = document.createElement('p'); p.className = 'note'; p.textContent = 'This part’s material can’t normally be set by string. Tick "Allow any material on any part" to set one anyway.'; side.append(p);
@@ -1069,6 +1099,7 @@ function partPalette(n) {
     const q = norm(search.value), groups = {};
     for (const name of Object.keys(CAT.parts)) {
       if (!CAT.parts[name].inserts.length && !state.showAll) continue;
+      if (hiddenPart(name)) continue;
       if (q && !norm(name).includes(q)) continue;
       (groups[category(name)] ||= []).push(name);
     }
@@ -1114,6 +1145,7 @@ function renderPicker(side) {
     let nFits = 0, nRest = 0;
     for (const name of Object.keys(CAT.parts)) {
       if (q && !norm(name).includes(q)) continue;
+      if (hiddenPart(name)) continue;
       const ins = compatible(slot.name, name);
       if (ins) { (fits[category(name)] ||= []).push(name); nFits++; }
       else { (rest[category(name)] ||= []).push(name); nRest++; }
@@ -1293,6 +1325,19 @@ $('saveBtn').onclick = async () => {
 
 // ---------------------------------------------------------------- wiring
 function render() { renderTree(); renderSide(); rebuild3D(); updateString(); }
+function fillRootSelect() {
+  const sel = $('rootSel'), keep = sel.value;
+  sel.textContent = '';
+  const groups = {};
+  for (const n of Object.keys(CAT.parts)) if (!hiddenPart(n)) (groups[category(n)] ||= []).push(n);
+  for (const cName of CATS) {
+    if (!groups[cName]) continue;
+    const og = document.createElement('optgroup'); og.label = cName;
+    for (const n of groups[cName].sort()) { const o = document.createElement('option'); o.value = n; o.textContent = pretty(n); og.append(o); }
+    sel.append(og);
+  }
+  if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+}
 function setRoot(name) {
   state.root = newNode(name); state.sel = state.root.id; state.selSlot = null;
   render(); fit();
@@ -1301,6 +1346,12 @@ $('fitBtn').onclick = fit;
 const rulesNote = () => { $('rulesNote').hidden = !(state.showAll || state.anyMat); };
 $('ignoreFitCb').onchange = e => { state.showAll = e.target.checked; rulesNote(); render(); };
 $('anyMatCb').onchange = e => { state.anyMat = e.target.checked; rulesNote(); render(); };
+$('moddedCb').checked = state.modded; $('moddedNote').hidden = !state.modded;
+$('moddedCb').onchange = e => {
+  state.modded = e.target.checked; $('moddedNote').hidden = !state.modded;
+  try { localStorage.setItem('sf-show-modded', state.modded ? '1' : '0'); } catch { }
+  fillRootSelect(); render();
+};
 $('slotsBtn').onclick = () => { showSlots = !showSlots; $('slotsBtn').setAttribute('aria-pressed', String(showSlots)); rebuild3D(); };
 $('spinBtn').onclick = () => { spin = !spin; $('spinBtn').setAttribute('aria-pressed', String(spin)); if (!spin) { built.rotation.y = 0; } };
 $('copyBtn').onclick = async () => {
@@ -1516,6 +1567,14 @@ async function boot() {
   const [c, b] = await Promise.all([fetch('catalog.json').then(r => r.json()), fetch('models.b64.txt').then(r => r.text()).then(t => { const bin = atob(t.trim()); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; })]);
   CAT = c; BLOB = b;
   try { MATDEFS = await fetch('matdefs.json').then(r => r.json()); } catch { MATDEFS = {}; }
+  try {
+    const mod = await fetch('modded.json').then(r => r.json());
+    for (const m of mod.materials) {
+      if (MATERIALS[m.name] || MATBYHASH[m.hash]) continue;
+      MODMATS[m.name] = m; MATBYHASH[m.hash] = m.name; MAT_KIND[m.name] = 'metal';
+      MATDEFS[m.name] = { type: 'metal', a: m.a, b: m.b, glow: m.glow };
+    }
+  } catch { }
   // the swatches in lists use the middle of each material's real colour ramp
   const toHex = a => '#' + a.map(v => Math.round(255 * Math.min(1, v)).toString(16).padStart(2, '0')).join('');
   for (const [n, d] of Object.entries(MATDEFS)) {
@@ -1528,14 +1587,7 @@ async function boot() {
   setStatus('outStatus', '');
   for (const [n, p] of Object.entries(CAT.parts)) { HASH2NAME[p.hash] = n; if (p.nomodel && !NOMODEL) NOMODEL = n; }
   const sel = $('rootSel');
-  const groups = {};
-  for (const n of Object.keys(CAT.parts)) (groups[category(n)] ||= []).push(n);
-  for (const cName of CATS) {
-    if (!groups[cName]) continue;
-    const og = document.createElement('optgroup'); og.label = cName;
-    for (const n of groups[cName].sort()) { const o = document.createElement('option'); o.value = n; o.textContent = pretty(n); og.append(o); }
-    sel.append(og);
-  }
+  fillRootSelect();
   sel.onchange = () => setRoot(sel.value);
   // a sample to start from: a short handle with a guard, greatsword blade and pommel, in mythril
   const r = newNode('Handle_Short');

@@ -10,8 +10,12 @@ The **Gallery** tab shows weapons people have shared. Press **Share to gallery**
 - `catalog.json` – the 193 parts: prefab IDs, slots and attachment points, materials
 - `models.b64.txt` – the part models (base64): positions, normals, UVs and texture-sheet patches
 - `matdefs.json` – each material's colours as stored in the game
+- `modded.json` – metals and alloys from mods (TalesUntold): ids, colours and stats
 - `textures/` – the game textures the parts use
 - `.github/ISSUE_TEMPLATE/creation.yml` – the form gallery posts go through
+
+## Modded items
+Tick **Show modded items** to add parts and metals from the TalesUntold mod: the Chain, the new ore ingots, the Alloy Ingot and Starmetal Ingot, 19 new metals and Starmetal, and the Crucible's 296 alloys (with their stats). They only spawn on servers running the mod. The setting is remembered in your browser.
 
 ## How the gallery works
 Every post is an issue in this repository whose title starts with `[Forge] `. The page reads open issues through GitHub's public API and draws each weapon from its string. To remove a post, close or delete its issue. 👍 reactions on an issue count as likes.
