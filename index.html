@@ -276,17 +276,21 @@ const compName = c => c.name || CAT.componentNames?.[c.hash] || `Setting ${c.has
 const words = n => n.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 
 function slotBase(name) { return norm(name.replace(/^(Slot|Insert)_/, '').replace(/_\(\d+\)$/, '')).replace(/(craft|deco)$/, ''); }
+// from the game's own list (each slot type names the inserts it takes): the ones whose names differ. Short sword and dagger blades go in a
+// guard's sword slot, dagger blades on axe and edge slots too, and spikes where a pommel goes ('' is what's left of "Deco").
+const ALSO_FITS = { swordtype: ['straightswordtype', 'straightshortswordtype'], axetype: ['straightshortswordtype', 'bowblade'], edgetype: ['straightshortswordtype'], pommeltype: [''] };
 function compatible(slotName, part) {
   const ins = CAT.parts[part].inserts;
   if (!ins.length) return null;
   const sb = slotBase(slotName);
   if (sb === 'multi') return ins[0];
-  return ins.find(i => slotBase(i.name) === sb) || null;
+  const also = ALSO_FITS[sb] || [];
+  return ins.find(i => slotBase(i.name) === sb) || ins.find(i => also.includes(slotBase(i.name))) || null;
 }
 function category(n) {
   const l = n.toLowerCase();
   const p = CAT.parts[n];
-  if (p && p.modded) return 'Modded';
+  if (p && p.modded) return p.modcat || 'Modded';
   if (p && p.nomodel) {
     if (/stew|soup|cooked|ripe|burnt|meat|apple|berry|carrot|potato|onion|garlic|pumpkin|mushroom|egg|bread|dough|fruit|drumstick|leg_|food|recipe|fish|salt|sugar|flour|seed|flower|plant|gourd/.test(l)) return 'Food & plants';
     if (/spawner|spawn_|population|trial|phantom|wyrm|turabada|babu|spriggull|dummy|creature|wolf|bear|crab|golem|wisp/.test(l)) return 'Creatures & spawners';
@@ -307,7 +311,7 @@ function category(n) {
   if (l.includes('bag') || l.includes('pouch') || l.includes('attachment')) return 'Bags';
   return 'Other';
 }
-const CATS = ['Modded', 'Handles & rods', 'Blades', 'Guards', 'Pommels', 'Edges', 'Heads & spikes', 'Shields', 'Craft pieces', 'Bows & arrows', 'Bags', 'Other',
+const CATS = ['Modded weapon parts', 'Modded', 'Handles & rods', 'Blades', 'Guards', 'Pommels', 'Edges', 'Heads & spikes', 'Shields', 'Craft pieces', 'Bows & arrows', 'Bags', 'Other',
   'Tools & items', 'Food & plants', 'World & building', 'Creatures & spawners', 'Logic, effects & tests'];
 
 // ---------------------------------------------------------------- 3D
