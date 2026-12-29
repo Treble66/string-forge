@@ -558,6 +558,7 @@ const offsetM = n => new THREE.Matrix4().compose(new THREE.Vector3(...n.pos), ne
 // where a child sits: slot on the parent, then the child's own offset, then back from the child's insert point
 function childWorld(parentWorld, slot, child) {
   const sw = slot.m ? parentWorld.clone().multiply(M4(slot.m)) : parentWorld.clone();
+  if (slot.deep && slot.deep[child.part]) sw.multiply(new THREE.Matrix4().makeTranslation(0, 0, -slot.deep[child.part]));          // the chain's end reaches into heads that sit deep
   sw.multiply(offsetM(child));
   const ins = compatible(slot.name, child.part) || CAT.parts[child.part].inserts[0];
   return ins && ins.m ? sw.multiply(M4(ins.m).invert()) : sw;
