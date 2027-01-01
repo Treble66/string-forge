@@ -131,6 +131,15 @@ header nav { margin-left: auto; }
 .card .acts button, .card .acts a { font-size: 12px; padding: 5px 9px; }
 .card .acts a { color: var(--ink); border: 1px solid var(--line); border-radius: 7px; text-decoration: none; }
 .likes { font-variant-numeric: tabular-nums; }
+.stats { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.stats th { font-weight: 500; text-align: left; padding: 3px 0; }
+.stats td { text-align: right; padding: 3px 0 3px 10px; }
+.stats thead th { color: var(--muted); font-size: 11px; font-weight: 400; }
+.stats thead th + th { text-align: right; }
+.stats tbody tr { border-top: 1px solid var(--line); }
+.ench { display: flex; align-items: center; gap: 6px; }
+.ench .nm { flex: 1; min-width: 0; cursor: pointer; }
+.ench select { padding: 3px 6px; font-size: 12px; }
 details.box { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: color-mix(in srgb, var(--bg) 60%, transparent); }
 details.box > summary { cursor: pointer; font-weight: 500; padding: 2px 0; }
 details.box[open] > summary { margin-bottom: 6px; }
@@ -191,6 +200,8 @@ input[type=number] { font: inherit; color: var(--ink); background: var(--bg); bo
     </div>
     <div class="label">Parts and slots</div>
     <div class="rowlist" id="treeList"></div>
+    <div class="field" id="enchants" hidden></div>
+    <div class="field" id="weaponStats" hidden></div>
     <div class="label" style="margin-top:6px">Rules</div>
     <label class="check"><input type="checkbox" id="ignoreFitCb"> Ignore slot compatibility</label>
     <label class="check"><input type="checkbox" id="anyMatCb"> Allow any material on any part</label>
@@ -239,6 +250,7 @@ input[type=number] { font: inherit; color: var(--ink); background: var(--bg); bo
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script type="module">
 import { encode, decode, materialComponent, readMaterial, COMPONENT, MATERIALS, SCHEMAS, readComponent, writeComponent, defaultsFor } from './attstring.js';
+import { Glow } from './glow.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -279,9 +291,24 @@ function slotBase(name) { return norm(name.replace(/^(Slot|Insert)_/, '').replac
 // from the game's own list (each slot type names the inserts it takes): the ones whose names differ. Short sword and dagger blades go in a
 // guard's sword slot, dagger blades on axe and edge slots too, and spikes where a pommel goes ('' is what's left of "Deco").
 const ALSO_FITS = { swordtype: ['straightswordtype', 'straightshortswordtype'], axetype: ['straightshortswordtype', 'bowblade'], edgetype: ['straightshortswordtype'], pommeltype: [''] };
-function compatible(slotName, part) {
+// modded parts go by the mod's own rules (modded.json "fits", made from its source): which sorts of part a point takes, and how they sit on it
+let FITS = { points: {}, sorts: {}, deep: {} }, STATS = {}, METALS = {}, GLOW = null;
+const isRune = n => !!CAT.parts[n]?.rune;
+const NO_RUNE = /Bag|Grass|Feather|Shield_Part|Shield_Handle|Slot_Shield/i;
+// on, key: the part and the slot it would go on, where they're known
+function compatible(slotName, part, on, key) {
   const ins = CAT.parts[part].inserts;
   if (!ins.length) return null;
+  if (isRune(part)) return NO_RUNE.test(slotName) ? null : ins[0];
+  const pt = FITS.points[on]?.[key], sort = FITS.sorts[part];
+  if (pt && sort && (CAT.parts[part].modded || CAT.parts[on].modded)) {
+    const may = (pt.may || '').split(' ');
+    if (may.includes(sort) || (sort === 'axe' && may.includes('spade') && CAT.parts[on].modded)) return ins[0];
+    if (pt.k) {
+      const bases = pt.k.map(slotBase), all = bases.concat(bases.flatMap(b => ALSO_FITS[b] || []));
+      return ins.find(i => all.includes(slotBase(i.name))) || null;
+    }
+  }
   const sb = slotBase(slotName);
   if (sb === 'multi') return ins[0];
   const also = ALSO_FITS[sb] || [];
@@ -311,7 +338,7 @@ function category(n) {
   if (l.includes('bag') || l.includes('pouch') || l.includes('attachment')) return 'Bags';
   return 'Other';
 }
-const CATS = ['Modded weapon parts', 'Modded', 'Handles & rods', 'Blades', 'Guards', 'Pommels', 'Edges', 'Heads & spikes', 'Shields', 'Craft pieces', 'Bows & arrows', 'Bags', 'Other',
+const CATS = ['Modded weapon parts', 'Modded handles', 'Modded runes', 'Modded', 'Handles & rods', 'Blades', 'Guards', 'Pommels', 'Edges', 'Heads & spikes', 'Shields', 'Craft pieces', 'Bows & arrows', 'Bags', 'Other',
   'Tools & items', 'Food & plants', 'World & building', 'Creatures & spawners', 'Logic, effects & tests'];
 
 // ---------------------------------------------------------------- 3D
@@ -380,6 +407,11 @@ function partGeometry(name) {
     g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setAttribute('atlasRect', new THREE.BufferAttribute(rect, 4));
+    if (e.groups.some(q => CAT.groups[q[2]]?.type === 'paint')) {   // (painted corner by corner: the colours are where others have their patch of a texture sheet)
+      const col = new Float32Array(e.verts * 3);
+      for (let i = 0; i < e.verts; i++) for (let k = 0; k < 3; k++) col[i * 3 + k] = Math.pow(rect[i * 4 + k], 2.2);
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    }
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.userData.groups = e.groups;
   }
@@ -454,10 +486,14 @@ function makeMaterial(gid, chosen, selected, partKinds) {
   const p = { metalness: 0.05, roughness: 0.75 };
   let m;
   if (G.type === 'metal') {
-    const d = def && def.type === 'metal' && (ck === 'metal') ? def : { a: G.a, b: G.b };
+    const own = G.kind === 'set' || G.kind === 'rim';          // (a gem in a bar, a rune's rim: never the metal that's picked)
+    const d = !own && def && def.type === 'metal' && (ck === 'metal') ? def : { a: G.a, b: G.b };
     p.map = rampTex(G.tex, st, [[0, d.a], [1, d.b]], 1);
     p.metalness = 0.6; p.roughness = 0.35;
+    if (G.gem) { p.metalness = 0.15; p.roughness = 0.12; p.flatShading = true; }
     if (d.glow) { p.emissive = new THREE.Color().setRGB(...d.glow); p.emissiveIntensity = 0.8; }
+  } else if (G.type === 'paint') {
+    p.vertexColors = true; p.roughness = 0.7;
   } else if (G.type === 'ramp3') {
     const d = def && def.type === 'ramp3' && ck === G.kind ? def : G;
     p.map = rampTex(G.tex, st, [[0, d.c0], [d.pos, d.c1], [1, d.c2]], 0);
@@ -486,11 +522,11 @@ function makeMaterial(gid, chosen, selected, partKinds) {
     p.color = new THREE.Color().setRGB(...c.map((v, i) => Math.min(2, v / Math.max(0.05, oak[i]))));
   } else if (tintHex && G.type !== 'metal') {
     p.color = new THREE.Color(tintHex);
-  } else if (mismatch && G.type === 'metal') {
+  } else if (mismatch && G.type === 'metal' && G.kind === 'metal') {
     p.map = rampTex(G.tex, st, [[0, hex3(MAT[ck][chosen]).map(v => v * 0.45)], [1, hex3(MAT[ck][chosen])]], 1);
   }
   if (selected) p.emissive = new THREE.Color(0x3a2200);
-  m = new THREE.MeshStandardMaterial(p);
+  m = G.type === 'paint' && G.lit ? new THREE.MeshBasicMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial(p);
   if (G.type === 'atlas') {
     // each vertex carries the rectangle of its patch on the texture sheet; the patch tiles within that rectangle
     m.onBeforeCompile = sh => {
@@ -532,7 +568,7 @@ const MK = {
 };
 let slotMarkers = [], hoverSlot = null, dragPart = null, dropTarget = null;
 const sameSlot = (a, b) => a && b && a.node === b.node && a.key === b.key;
-function accepts(m, part) { return state.showAll || !!compatible(m.slotName, part); }
+function accepts(m, part) { return state.showAll || !!compatible(m.slotName, part, m.part, m.key); }
 function paintMarkers() {
   for (const m of slotMarkers) {
     const id = { node: m.node, key: m.key };
@@ -553,14 +589,48 @@ function rebuild3D() {
   if (state.root) place(state.root, new THREE.Matrix4());
   scene.add(built);
   paintMarkers();
+  shine();
+}
+// enchanted: every part but the runes themselves gets the mod's glowing skin
+let glow = null;
+const runesOn = (node, out = []) => { if (!node) return out; if (isRune(node.part)) out.push(node); for (const c of Object.values(node.children)) runesOn(c, out); return out; };
+function enchants(root) {
+  const best = new Map();
+  for (const r of runesOn(root)) { const [k, l] = CAT.parts[r.part].rune; best.set(k, Math.max(l, best.get(k) || 0)); }
+  return [...best].sort((a, b) => a[0] - b[0]).slice(0, 3);
+}
+function skins(group, root) {
+  const names = new Map(); (function walk(n) { names.set(n.id, n.part); Object.values(n.children).forEach(walk); })(root);
+  return group.children.filter(o => o.isMesh && !o.userData.slot && o.userData.nodeId != null && !isRune(names.get(o.userData.nodeId)) && chunkReady(CAT.parts[names.get(o.userData.nodeId)]?.mesh)).map(o => ({ geometry: o.geometry, matrix: o.matrix.clone() }));
+}
+function shine() {
+  const kinds = GLOW ? enchants(state.root) : [];
+  if (!glow) { if (!kinds.length) return; glow = new Glow(THREE, GLOW, n => IMG[`glow_${n}.png`]); scene.add(glow.group); }
+  glow.set(kinds.length ? skins(built, state.root) : [], kinds);
 }
 const offsetM = n => new THREE.Matrix4().compose(new THREE.Vector3(...n.pos), new THREE.Quaternion(...n.rot).normalize(), new THREE.Vector3().setScalar(n.scale || 1));
 // where a child sits: slot on the parent, then the child's own offset, then back from the child's insert point
-function childWorld(parentWorld, slot, child) {
-  const sw = slot.m ? parentWorld.clone().multiply(M4(slot.m)) : parentWorld.clone();
+// (with a part from the mod on either side, heads, axes and one-sided blades are seated as the mod does it: Fits.cs, Seat)
+const turnZ = a => new THREE.Matrix4().makeRotationZ(a), moved = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
+const HATCHET = new THREE.Matrix4().set(0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1);
+function seat(pt, part) {
+  const s = FITS.sorts[part], a = pt.back ? Math.PI : 0, deep = FITS.deep[part] || 0;
+  if (!s || !pt.seat) return null;
+  if (s === 'axe') {
+    if (pt.r === 'side') return null;
+    return pt.out ? moved(0, 0, -0.035).multiply(turnZ(a + Math.PI)) : moved(Math.cos(a) * 0.035, 0, pt.low || -0.015).multiply(turnZ(a)).multiply(HATCHET);
+  }
+  if (deep) return moved(0, 0, -Math.max(0, deep - pt.bare)).multiply(turnZ(a + Math.PI));
+  if (s === 'pommel' || s === 'spike' || s === 'chain') return moved(0, 0, -(pt.past || 0)).multiply(turnZ(s === 'spike' && pt.r === 'side' ? a : 0));
+  return /^(blade|dagger|great|guard|greatguard)$/.test(s) && a ? turnZ(a) : null;
+}
+function childWorld(parentWorld, slot, child, on) {
+  const pt = on && (CAT.parts[on].modded || CAT.parts[child.part].modded) && !isRune(child.part) ? FITS.points[on]?.[slot.key] : null, m = pt?.m || slot.m;
+  const sw = m ? parentWorld.clone().multiply(M4(m)) : parentWorld.clone();
+  const sits = pt && seat(pt, child.part); if (sits) sw.multiply(sits);
   if (slot.deep && slot.deep[child.part]) sw.multiply(new THREE.Matrix4().makeTranslation(0, 0, -slot.deep[child.part]));          // the chain's end reaches into heads that sit deep
   sw.multiply(offsetM(child));
-  const ins = compatible(slot.name, child.part) || CAT.parts[child.part].inserts[0];
+  const ins = compatible(slot.name, child.part, on, slot.key) || CAT.parts[child.part].inserts[0];
   return ins && ins.m ? sw.multiply(M4(ins.m).invert()) : sw;
 }
 function place(node, world) {
@@ -572,7 +642,7 @@ function place(node, world) {
   for (const s of info.slots) {
     const sw = s.m ? world.clone().multiply(M4(s.m)) : world.clone();
     const child = node.children[s.key];
-    if (child) place(child, childWorld(world, s, child));
+    if (child) place(child, childWorld(world, s, child, node.part));
     else if (showSlots || dragPart) {
       const dot = new THREE.Mesh(slotGeo, MK.idle);
       dot.renderOrder = 10;
@@ -617,9 +687,10 @@ function drawThumb(name) {
   mesh.geometry.computeBoundingBox();
   const box = mesh.geometry.boundingBox, size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
   // lay long parts diagonally so they fill the square
-  const g = new THREE.Group(); g.add(mesh); mesh.position.copy(c).negate();
+  let g = new THREE.Group(); g.add(mesh); mesh.position.copy(c).negate();
   const long = Math.max(size.x, size.y, size.z);
   if (size.y === long) g.rotation.z = -Math.PI / 4; else if (size.x === long) g.rotation.z = Math.PI / 4;
+  if (isRune(name)) { const c = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3()); const tilt = new THREE.Group(); g.position.sub(c); tilt.add(g); tilt.rotation.x = 0.95; g = tilt; }
   thumbScene.add(g);
   const r = Math.max(0.01, size.length() / 2);
   thumbCam.position.set(0.25, 0.2, 1).normalize().multiplyScalar(r / Math.tan(THREE.MathUtils.degToRad(15)) * 0.92);
@@ -659,6 +730,7 @@ function loop() {
     const r = (m.big ? 9 : 6) * px * camera.position.distanceTo(tmp);
     m.mesh.scale.setScalar(r / 0.012);
   }
+  if (glow) { const now = performance.now(); glow.group.rotation.y = built.rotation.y; glow.step((now - (loop.was || now)) / 1000, !reduceMotion, canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), glow.group.worldToLocal(camera.position.clone())); loop.was = now; }
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
@@ -765,7 +837,7 @@ function draggablePart(el, name) {
 // empty-slot rows in the tree accept drops too
 function markTreeDrops() {
   document.querySelectorAll('#treeList .row.empty').forEach(r => {
-    const ok = dragPart && (state.showAll || compatible(r.dataset.slotName, dragPart));
+    const ok = dragPart && (state.showAll || compatible(r.dataset.slotName, dragPart, r.dataset.on, r.dataset.key));
     r.style.opacity = dragPart && !ok ? '0.45' : '';
   });
 }
@@ -783,7 +855,8 @@ function renderTree() {
     r.tabIndex = 0;
     const dot = document.createElement('span'); dot.className = 'dot';
     const mn = node.material ? matName(node.material) : null;
-    dot.style.background = mn ? MAT[MAT_KIND[mn]][mn] : 'transparent';
+    const rn = CAT.parts[node.part].rune;
+    dot.style.background = mn ? MAT[MAT_KIND[mn]][mn] : rn && GLOW ? `rgb(${GLOW.styles[rn[0]].c.map(v => Math.round(v * 255)).join(',')})` : 'transparent';
     const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = pretty(node.part);
     r.append(dot, nm);
     if (slotName) { const s = document.createElement('span'); s.className = 'slotnm'; s.textContent = '· ' + pretty(slotName.replace(/^Slot_/, '')); r.append(s); }
@@ -802,8 +875,8 @@ function renderTree() {
         const d = document.createElement('span'); d.className = 'dot'; d.style.background = 'var(--slot)';
         const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = 'Empty: ' + pretty(s.name.replace(/^Slot_/, ''));
         er.append(d, nm);
-        er.dataset.slotName = s.name;
-        er.ondragover = e => { if (dragPart && (state.showAll || compatible(s.name, dragPart))) { e.preventDefault(); er.classList.add('droptarget'); } };
+        er.dataset.slotName = s.name; er.dataset.on = node.part; er.dataset.key = s.key;
+        er.ondragover = e => { if (dragPart && (state.showAll || compatible(s.name, dragPart, node.part, s.key))) { e.preventDefault(); er.classList.add('droptarget'); } };
         er.ondragleave = () => er.classList.remove('droptarget');
         er.ondrop = e => { e.preventDefault(); const part = dragPart; endDrag(); if (part) fillSlot(node.id, s.key, part); };
         er.onclick = () => selectSlot(node.id, s.key);
@@ -813,6 +886,89 @@ function renderTree() {
     }
   };
   add(state.root, 0, null);
+}
+
+// ---------------------------------------------------------------- enchantments (TalesUntold runes): picked in the left panel, or dragged on like any part
+const ROMAN = ['', 'I', 'II', 'III'];
+const runeName = (k, l) => Object.keys(CAT.parts).find(n => CAT.parts[n].rune?.[0] === k && CAT.parts[n].rune[1] === l);
+const slotAt = (part, key) => { const s = CAT.parts[part].slots.find(x => x.key === key); return s?.m ? new THREE.Vector3(s.m[12], s.m[13], s.m[14]) : new THREE.Vector3(); };
+// two slots at the same end of a part: what's in one is in the way of the other
+const sameEnd = (part, a, b) => { const v = k => { const s = CAT.parts[part].slots.find(x => x.key === k); return s?.m ? new THREE.Vector3(s.m[8], s.m[9], s.m[10]) : new THREE.Vector3(); }; return slotAt(part, a).distanceTo(slotAt(part, b)) < 0.06 && v(a).dot(v(b)) > 0.7; };
+function offRune(node) {
+  const f = findNode(node.id); if (!f?.parent) return;
+  const on = Object.values(node.children)[0];
+  if (on) f.parent.children[f.slotKey] = on; else delete f.parent.children[f.slotKey];
+  state.sel = f.parent.id; render();
+}
+function onRune(name) {
+  const root = state.root, [k] = CAT.parts[name].rune, all = runesOn(root), same = all.find(r => CAT.parts[r.part].rune[0] === k || (k > 13 && CAT.parts[r.part].rune[0] > 13));
+  if (same) { same.part = name; render(); return; }
+  if (all.length > 2) { enchantNote = 'Three is the most a weapon can hold. Take one off first.'; renderEnchants(); return; }
+  const nn = newNode(name), top = CAT.parts[name].slots[0].key, used = Object.keys(root.children);
+  const ends = CAT.parts[root.part].slots.filter(s => !root.children[s.key] && compatible(s.name, name, root.part, s.key) && !used.some(x => sameEnd(root.part, x, s.key))).map(s => ({ s, r: FITS.points[root.part]?.[s.key]?.r === 'tip' ? 0 : /Pommel|Multi/.test(s.name) ? 1 : 2 })).sort((a, b) => a.r - b.r);
+  const size = n => 1 + Object.values(n.children).reduce((a, c) => a + size(c), 0), held = Object.keys(root.children).filter(x => state.showAll || compatible(CAT.parts[name].slots[0].name, root.children[x].part, name, top)).sort((a, b) => size(root.children[b]) - size(root.children[a]));
+  if (ends.length && ends[0].r < 2) root.children[ends[0].s.key] = nn;
+  else if (held.length) { nn.children[top] = root.children[held[0]]; root.children[held[0]] = nn; }          // no end free: it goes between the handle and what's on it, as in the game
+  else if (ends.length) root.children[ends[0].s.key] = nn;
+  else { enchantNote = `${pretty(root.part)} has no place for a rune.`; renderEnchants(); return; }
+  render();
+}
+let enchantNote = '';
+function renderEnchants() {
+  const box = $('enchants'), all = runesOn(state.root), can = state.modded && state.root && GLOW && CAT.parts[state.root.part].slots.some(s => compatible(s.name, 'Flame_Rune_I', state.root.part, s.key));
+  box.hidden = !can && !all.length; box.textContent = ''; if (box.hidden) return;
+  const h = document.createElement('div'); h.className = 'label'; h.textContent = 'Enchantments'; box.append(h);
+  for (const r of all) {
+    const [k, l] = CAT.parts[r.part].rune, row = document.createElement('div'); row.className = 'ench';
+    const d = document.createElement('span'); d.className = 'dot'; d.style.background = `rgb(${GLOW.styles[k].c.map(v => Math.round(v * 255)).join(',')})`;
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = GLOW.names[k]; nm.title = CAT.parts[r.part].note; nm.onclick = () => selectNode(r.id); row.append(d, nm);
+    if (k < 14) { const sel = document.createElement('select'); sel.setAttribute('aria-label', `Level of ${GLOW.names[k]}`); for (const q of [1, 2, 3]) { const o = document.createElement('option'); o.value = q; o.textContent = ROMAN[q]; o.selected = q === l; sel.append(o); } sel.onchange = () => { r.part = runeName(k, +sel.value); render(); }; row.append(sel); }
+    const x = document.createElement('button'); x.className = 'ghost small'; x.textContent = 'Remove'; x.onclick = () => offRune(r); row.append(x); box.append(row);
+    const p = document.createElement('div'); p.className = 'note'; p.textContent = CAT.parts[r.part].note; box.append(p);
+  }
+  if (can && all.length < 3) {
+    const sel = document.createElement('select'); sel.id = 'enchantSel'; sel.setAttribute('aria-label', 'Add an enchantment'); const o = document.createElement('option'); o.value = ''; o.textContent = 'Add an enchantment\u2026'; sel.append(o);
+    for (const [label, from, to, lv] of [['Runes', 0, 14, 3], ['Boss cores', 14, 23, 1]]) { const g = document.createElement('optgroup'); g.label = label; for (let k = from; k < to; k++) { const q = document.createElement('option'); q.value = runeName(k, lv > 1 ? 1 : 1); q.textContent = GLOW.names[k]; g.append(q); } sel.append(g); }
+    sel.onchange = () => { enchantNote = ''; if (sel.value) onRune(sel.value); }; box.append(sel);
+  }
+  const ks = all.map(r => CAT.parts[r.part].rune[0]), bad = all.length > 3 ? 'Only three count in the game.' : new Set(ks).size < ks.length ? 'Two the same: only the stronger one counts.' : ks.filter(k => k > 13).length > 1 ? 'Only one boss core counts.' : enchantNote;
+  if (bad) { const p = document.createElement('div'); p.className = 'note'; p.textContent = bad; box.append(p); } enchantNote = '';
+}
+
+// ---------------------------------------------------------------- the whole weapon's numbers, worked out as the game does
+const BONUS = { slash: 'slashes', stab: 'stabs', blunt: 'blunt hits', stun: 'stun', thrown: 'thrown hits', one: 'one-handed hits', two: 'two-handed hits', first: 'the first hit on something unhurt', last: 'hits on something nearly dead', all: 'all hits' };
+const num = v => String(+(v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)));
+function weaponStats(root) {
+  const q = { weight: 0, handle: 0, hands: STATS[root.part]?.hands || null, hits: {}, lasts: [], bonus: {}, sharp: 0, forever: false };
+  (function walk(n, inHandle) {
+    const s = STATS[n.part], def = CAT.parts[n.part], mat = n.material ? matName(n.material) : def.defMat ? matName(def.defMat) : null, m = (mat && (MODMATS[mat]?.stats || METALS[mat])) || { damage: 1, durability: 1, weight: 1 };
+    if (def.rune) { const [k, l] = def.rune; if (k === 0) q.sharp = Math.max(q.sharp, [0, 0.3, 0.5, 0.7][l]); if (k === 11 && l === 3) q.forever = true; }
+    if (s) {
+      q.weight += (s.w || 0) * m.weight; const d = (s.d || 0) * m.durability, soft = /guard|pommel/i.test(n.part) || /^(guard|greatguard|pommel)$/.test(FITS.sorts[n.part] || '');
+      if (n === root || soft) q.handle += d; else if (Object.keys(s.h || {}).length) q.lasts.push([n.part, d]);
+      for (const [kind, [dmg, stun]] of Object.entries(s.h || {})) { if (kind === 'Arrow') continue; const was = q.hits[kind]; if (!was || dmg * m.damage > was.dmg) q.hits[kind] = { dmg: dmg * m.damage, stun: stun * m.damage, part: n.part }; }
+      for (const [k, v] of s.bonus || []) q.bonus[k] = Math.min(45, (q.bonus[k] || 0) + v);
+    }
+    Object.values(n.children).forEach(c => walk(c));
+  })(root);
+  return q;
+}
+function renderStats() {
+  const box = $('weaponStats'); box.textContent = ''; const q = state.root && weaponStats(state.root), kinds = q ? ['Slash', 'Stab', 'Blunt'].filter(k => q.hits[k]) : [];
+  box.hidden = !kinds.length; if (box.hidden) return;
+  const el = (t, text, cls) => { const e = document.createElement(t); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+  box.append(el('div', 'Weapon stats', 'label')); const hands = q.hands || [1, 1], by = (kind, h) => (1 + Math.min(45, (q.bonus[kind.toLowerCase()] || 0) + (q.bonus.all || 0) + (q.bonus[h ? 'two' : 'one'] || 0)) / 100) * (1 + q.sharp) * hands[h];
+  const t = el('table', null, 'stats'), hd = el('thead'), tr = el('tr'); tr.append(el('th', 'Damage'), el('th', 'One hand'), el('th', 'Both hands')); hd.append(tr); const tb = el('tbody'); t.append(hd, tb);
+  const line = (name, a, b, title) => { const r = el('tr'), th = el('th', name); if (title) th.title = title; r.append(th, el('td', a), el('td', b)); tb.append(r); };
+  for (const k of kinds) { const h = q.hits[k]; line(k, num(h.dmg * by(k, 0)), num(h.dmg * by(k, 1)), 'With the ' + pretty(h.part)); }
+  const stun = Math.max(...kinds.map(k => q.hits[k].stun)) * (1 + (q.bonus.stun || 0) / 100); if (stun) line('Stun', num(stun * hands[0]), num(stun * hands[1]));
+  box.append(t);
+  const t2 = el('table', null, 'stats'), tb2 = el('tbody'); t2.append(tb2); const one = (a, b) => { const r = el('tr'); r.append(el('th', a), el('td', b)); tb2.append(r); };
+  one('Weight', num(q.weight));
+  if (q.forever) one('Durability', 'never wears out'); else { if (q.handle) one('Durability, handle', num(q.handle)); for (const [n, d] of q.lasts.slice(0, 4)) one('Durability, ' + pretty(n).toLowerCase(), num(d)); }
+  box.append(t2); const more = Object.entries(q.bonus).filter(([k]) => !['slash', 'stab', 'blunt', 'stun', 'one', 'two', 'all'].includes(k)).map(([k, v]) => `+${v}% ${BONUS[k]}`), within = Object.entries(q.bonus).filter(([k]) => ['slash', 'stab', 'blunt', 'stun', 'one', 'two', 'all'].includes(k)).map(([k, v]) => `+${v}% ${BONUS[k]}`);
+  if (within.length) box.append(el('div', 'Counted in: ' + within.join(', ') + ', from guard and pommel.', 'note')); if (more.length) box.append(el('div', 'Also ' + more.join(', ') + '.', 'note'));
+  box.append(el('div', 'Damage is for one full, clean hit. A plain Gotera has 5 health.', 'note'));
 }
 
 // ---------------------------------------------------------------- UI: side panel
@@ -1082,7 +1238,7 @@ function renderSide() {
   const bar = document.createElement('div'); bar.className = 'inline';
   if (f.parent) {
     const rm = document.createElement('button'); rm.className = 'danger'; rm.textContent = 'Remove part';
-    rm.onclick = () => { delete f.parent.children[f.slotKey]; state.sel = f.parent.id; render(); };
+    rm.onclick = () => { if (isRune(n.part)) { offRune(n); return; } delete f.parent.children[f.slotKey]; state.sel = f.parent.id; render(); };
     const sw = document.createElement('button'); sw.textContent = 'Swap part';
     sw.onclick = () => { const p = f.parent; selectSlot(p.id, f.slotKey); };
     bar.append(sw, rm);
@@ -1119,7 +1275,7 @@ function partPalette(n) {
         p.append(a);
         draggablePart(p, name);
         const add = () => {
-          const free = CAT.parts[n.part].slots.find(s => !n.children[s.key] && (state.showAll || compatible(s.name, name)));
+          const free = CAT.parts[n.part].slots.find(s => !n.children[s.key] && (state.showAll || compatible(s.name, name, n.part, s.key)));
           if (free) fillSlot(n.id, free.key, name);
           else { msg.className = 'status err'; msg.textContent = `No free slot on ${pretty(n.part)} takes ${pretty(name)}. Drag it onto a slot elsewhere.`; }
         };
@@ -1151,7 +1307,7 @@ function renderPicker(side) {
     for (const name of Object.keys(CAT.parts)) {
       if (q && !norm(name).includes(q)) continue;
       if (hiddenPart(name)) continue;
-      const ins = compatible(slot.name, name);
+      const ins = compatible(slot.name, name, f.node.part, slot.key);
       if (ins) { (fits[category(name)] ||= []).push(name); nFits++; }
       else { (rest[category(name)] ||= []).push(name); nRest++; }
     }
@@ -1329,7 +1485,7 @@ $('saveBtn').onclick = async () => {
 };
 
 // ---------------------------------------------------------------- wiring
-function render() { renderTree(); renderSide(); rebuild3D(); updateString(); }
+function render() { renderTree(); renderEnchants(); renderStats(); renderSide(); rebuild3D(); updateString(); }
 function fillRootSelect() {
   const sel = $('rootSel'), keep = sel.value;
   sel.textContent = '';
@@ -1468,19 +1624,22 @@ function assemble(node, world, group) {
   for (const s of CAT.parts[node.part].slots) {
     const child = node.children[s.key];
     if (!child) continue;
-    assemble(child, childWorld(world, s, child), group);
+    assemble(child, childWorld(world, s, child, node.part), group);
   }
 }
 function drawWeapon(str) {
   if (!galR) { galR = new THREE.WebGLRenderer({ canvas: galCanvas, antialias: true, alpha: true, preserveDrawingBuffer: true }); galR.outputEncoding = THREE.sRGBEncoding; galR.setClearColor(0x000000, 0); }
   const root = treeFromPrefab(decode(str));
   if (!root) throw new Error('unknown part');
+  let count = 0; (function number(n) { n.id = ++count; Object.values(n.children).forEach(number); })(root);
   const g = new THREE.Group();
   assemble(root, new THREE.Matrix4().compose(new THREE.Vector3(), new THREE.Quaternion(...root.rot).normalize(), new THREE.Vector3().setScalar(root.scale || 1)), g);
   g.updateMatrixWorld(true);
   const box = new THREE.Box3();
   g.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
   const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const kinds = GLOW ? enchants(root) : []; let shown = null;
+  if (kinds.length) { const q = new Glow(THREE, GLOW, n => IMG[`glow_${n}.png`]); q.set(skins(g, root), kinds); g.add(q.group); shown = q; }
   const holder = new THREE.Group(); holder.add(g); g.position.copy(c).negate();
   if (size.y >= size.x && size.y >= size.z) holder.rotation.z = -Math.PI / 5;
   thumbScene.add(holder);
@@ -1488,6 +1647,7 @@ function drawWeapon(str) {
   const cam = new THREE.PerspectiveCamera(30, 4 / 3, r / 50, r * 50);
   cam.position.set(0.3, 0.2, 1).normalize().multiplyScalar(r / Math.tan(THREE.MathUtils.degToRad(15)) * 0.95);
   cam.lookAt(0, 0, 0);
+  if (shown) { holder.updateMatrixWorld(true); shown.step(0, false, 1, shown.group.worldToLocal(cam.position.clone())); }
   galR.render(thumbScene, cam);
   thumbScene.remove(holder);
 
@@ -1574,6 +1734,8 @@ async function boot() {
   try { MATDEFS = await fetch('matdefs.json').then(r => r.json()); } catch { MATDEFS = {}; }
   try {
     const mod = await fetch('modded.json').then(r => r.json());
+    FITS = mod.fits || FITS; STATS = mod.stats || {}; METALS = mod.metals || {}; GLOW = mod.glow || null;
+    if (GLOW) CAT.textures = CAT.textures.concat([...new Set(GLOW.styles.map(x => x.p))].map(n => `glow_${n}.png`));
     for (const m of mod.materials) {
       if (MATERIALS[m.name] || MATBYHASH[m.hash]) continue;
       MODMATS[m.name] = m; MATBYHASH[m.hash] = m.name; MAT_KIND[m.name] = 'metal';
@@ -1602,7 +1764,7 @@ async function boot() {
   const hs = CAT.parts.Handle_Short.slots;
   r.children[hs.find(s => s.name === 'Slot_Large_SwordType_Craft').key] = guard;
   const pom = newNode('Pommel'); pom.material = MATERIALS.Gold;
-  r.children[hs.filter(s => s.name === 'Slot_PommelType')[1].key] = pom;
+  r.children[hs.find(s => s.name === 'Slot_PommelType').key] = pom;          // (the other end: the second one is where the guard is)
   state.root = r; state.sel = r.id; sel.value = 'Handle_Short';
   render(); fit();
   requestAnimationFrame(loop);
